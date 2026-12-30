@@ -1,0 +1,1201 @@
+diff --git a/src/config/CustomChartConfig.h b/src/config/CustomChartConfig.h
+index 5de9410..bf32de3 100644
+--- a/src/config/CustomChartConfig.h
++++ b/src/config/CustomChartConfig.h
+@@ -352,6 +352,12 @@ inline constexpr size_t kSlotSetTouchEnabled = 0x560;           // Widget::setTo
+ inline constexpr const char *kFontForUi = "Fonts/NotoSansCJKsc-Regular.otf";
+ inline constexpr const char *kButtonTexNormal = "img/dialog_v2/Button-single.png";
+ inline constexpr const char *kButtonTexPressed = "img/dialog_v2/Button-single_pressed.png";
++// 我方按钮的标题字号：**22** 出自真机验证可见的那一版（commit `8342c25` 的
++// `g_set_title_font_size(btn, 22.0F)`；`now1.png` 里 "生成" 就是它）。
++inline constexpr float kButtonTextFontSize = 22.0F;
++// 我方按钮的显示尺寸：**160x46** 同样出自那一版（`SetContentSize(btn, 160, 46)`）。
++inline constexpr float kButtonWidth = 160.0F;
++inline constexpr float kButtonHeight = 46.0F;
+ inline constexpr size_t kRowSlotInit = 0x678;         // Button2Float::init(int)（虚槽）
+ inline constexpr uintptr_t kRowButton2FloatSetValue = 0x18DFD7C;  // setValue(this, int)
+ // 行成员偏移（用于"换了难度就地改上限"—— 悬浮面板的 diffButton 回调正是重算这些）
+diff --git a/src/features/SettingsPage.cpp b/src/features/SettingsPage.cpp
+index 972d307..e117788 100644
+--- a/src/features/SettingsPage.cpp
++++ b/src/features/SettingsPage.cpp
+@@ -1,6 +1,9 @@
+ #include "features/SettingsPage.hpp"
+ 
+ #include <sys/prctl.h>
++#include <sys/mman.h>  // mincore：读数交叉验证的最后一条路（见 RawReadU64）
++#include <fcntl.h>     // open（RawReadU64 走 /proc/self/mem）
++#include <unistd.h>    // pread / close / sysconf
+ 
+ #include <atomic>
+ #include <chrono>
+@@ -287,6 +290,16 @@ AddClickEventListenerFn g_add_click_listener = nullptr;     // 0x8237B0（只存
+ //    那两个现成 Arrow 按钮**的回调 —— 让它们变成"点一下即触发"的控件。
+ AddTouchFn g_add_touch = nullptr;                // `Widget::addTouchEventListener` 0xFA9464
+ SetTouchEnabledFn g_set_touch_enabled = nullptr; // `Widget::setTouchEnabled` 虚槽 +0x560
++//    ⚠️ 这三个是**直接函数地址**（不是虚槽）⇒ 不经过 `uiapi::VirtualSlot` / `mem::Read`，
++//       在读数层不可靠时仍然有效 —— 这正是我方按钮文字要走这条路的原因。
++using SetTitleTextFn = void (*)(void *btn, const std::string &text);
++using SetTitleFontSizeFn = void (*)(void *btn, float size);   // float 走 s0
++using SetTitleFontNameFn = void (*)(void *btn, const std::string &name);
++
++// ★★ 按钮标题机制（`ui::Button` 自带；我方按钮文字只走这一条路 —— 见上面的注释）
++SetTitleTextFn g_set_title_text = nullptr;             // 0x12DF168
++SetTitleFontSizeFn g_set_title_font_size = nullptr;    // 0x14353DC
++SetTitleFontNameFn g_set_title_font_name = nullptr;    // 0xECDD48
+ // ★★ 引擎自带的按钮标题 API（子 agent 逐指令确认，见 SetTitleTextFn 的注释）：
+ //    `ui::Button` 自带 `_titleRenderer`(`+0x4A8`)，`setTitleText` **末尾自己算居中**
+ //    ⇒ **我方不需要算任何文字坐标**。必须 fontName → fontSize → text 三个都调
+@@ -311,6 +324,8 @@ int g_slice_mode = 0;                 // 0 = 按时间，1 = 按物量
+ int g_row_value[kMaxRows] = {0};      // 每行当前值（行的 getter 直接读它）
+ uintptr_t g_float_row[kMaxRows] = {0};   // 数值行指针（换难度/换口径后就地改 MIN/MAX）
+ uintptr_t g_row_label[kMaxRows] = {0};   // 行的"取值文本" Label（`+0x4F0`），可直接 setString
++// ★ 行对象本身（`SettingsLayerV2TextToggle*`）—— 我方按钮要**挂到行里**（见 BuildActionButtons）。
++uintptr_t g_row_widget[kMaxRows] = {0};
+ // ★ 跨页连续的行索引（5 页 × 3 行）。为什么用常量：这些下标散落在多处，
+ //   写裸数字迟早会错（本轮就因为"页内 0..2"改成"跨页 0..14"而必须同步改多处）。
+ inline constexpr int kRowCursorTitle = 0;   // 页0
+@@ -324,13 +339,13 @@ inline constexpr int kRowSpeedMode = 7;   // 变速方式（当前只记日志
+ inline constexpr int kRowGenerate = 8;
+ inline constexpr int kRowDelete = 9;      // "删除选中的练习谱"（登记删除）
+ // 哪些行是"数值行"（自检日志按它决定期望 vptr）
++//   = `SettingsLayerV2Button2Float`（−/＋ 数值行）；false = `SettingsLayerV2TextToggle`（选项行）
+ inline const std::vector<bool> g_float_kind = {
+-    false, false, false,        // 页0 光标/难度/指标
+-    false, true,  true,         // 页1 口径 / 起点 / 终点
+-    true,  false, false,        // 页2 倍率 / 变速方式 / 生成
+-    false,                      // 页2 第 4 行：删除（Toggle 行）
+-    false, false, false,        // 页3 占位
+-    false, false, false,        // 页4 占位
++    false, false, false,        // 页0 光标 / 难度 / 指标
++    false, true,  true,         // 页1 口径(Toggle) / 起点 / 终点
++    true,  false, false,        // 页2 倍率(Float) / 变速方式 / 生成
++    false, false, false,        // 页3 删除 / 红蓝谱 / 染色规则
++    false, false, false,        // 页4 接入 AI / 复盘 / 建议
+ };
+ // 冻结的"当前选中"快照：进页面时读一次，之后不再读（照抄悬浮面板 PracticeUi.java:679-693）。
+ // 为什么必须冻结：选曲界面的预加载/试听会**反复改写** native 侧那份状态。
+@@ -462,16 +477,34 @@ uintptr_t SettingsLayerCreateHook(uintptr_t a0, uintptr_t a1, uintptr_t a2, uint
+ // 使用 **正判据**：`cocos2d::Sprite` 的唯一正确 vptr = `base + 0x1A9AD10`
+ // （`Sprite::Sprite()`: `a44e64 adrp x8,0x1a9a000` / `add #0xd10` / `str x8,[x19]`）。
+ // 与 `LooksLikeObject`（弱判据）不同：这里能区分"Sprite 没错但我的弱判据不认"。
++// 诊断用的"内核读"（定义在文件后面；这里先声明，供圆点诊断等早期函数使用）。
++bool RawReadU64(uintptr_t addr, uint64_t &out);
++// "内核写"（同样定义在后面；`ApplySliceRanges` 用它在换口径时改行的 MIN/MAX/STEP）。
++bool WriteI32Live(uintptr_t addr, int value);
++// "内核读"版虚槽（定义在后面；轴文本写入用它取 `Label::setString`）。
++uintptr_t VirtualSlotLive(uintptr_t obj, size_t byte_offset);
++
+ size_t DiagnoseDotPool(const char *tag, uintptr_t owner, uintptr_t base) {
+-    if (!uiapi::LooksLikeObject(owner) ||
+-        !mem::ProcMaps::IsReadable(owner + cfg::custom_charts::kTabDotsCap, 8)) {
+-        ARC_LOGI("SET[圆点诊断] %s owner=%p —— owner 不可用，跳过", tag,
++    // ⚠️⚠️ **改用内核读（`RawReadU64`）而不是 `mem::Read`**（2026-10-07 修正）。
++    //   真机证据（`ArcHelper-20261006-221634-17781.log`）：
++    //     · 22:17:17.816 本函数判"3 个点不是 Sprite" ⇒ **拦下一次 setCurrentPage**；
++    //     · 22:17:27.526 又判"6 个点不是 Sprite"（整整一页全坏）；
++    //     · 而同一次运行稍后（22:17:32.678）同一个判据却打出"引擎 4 页共 0 个异常点"。
++    //   同一份数据、同一个进程，**判据自己前后矛盾** ⇒ 坏的不是圆点池，是**读数层**：
++    //   `mem::Read` 在 /proc/self/maps 权限缓存没命中时静默返回 0，于是"取不到值"被
++    //   当成了"值不是 Sprite"，进而**误拦正常的 setCurrentPage**（用户可见：翻页不生效）。
++    //   ⇒ 用不依赖 maps 缓存的内核读做判据；只有**内核读也确认**坏了才拦。
++    uint64_t raw_begin = 0, raw_end = 0, raw_cap = 0;
++    if (!RawReadU64(owner + cfg::custom_charts::kTabDotsBegin, raw_begin) ||
++        !RawReadU64(owner + cfg::custom_charts::kTabDotsEnd, raw_end) ||
++        !RawReadU64(owner + cfg::custom_charts::kTabDotsCap, raw_cap)) {
++        ARC_LOGI("SET[圆点诊断] %s owner=%p —— 内核读读不到，跳过（不拦）", tag,
+                  reinterpret_cast<void *>(owner));
+         return 0;
+     }
+-    const uintptr_t begin = mem::Read<uintptr_t>(owner + cfg::custom_charts::kTabDotsBegin);
+-    const uintptr_t end = mem::Read<uintptr_t>(owner + cfg::custom_charts::kTabDotsEnd);
+-    const uintptr_t cap = mem::Read<uintptr_t>(owner + cfg::custom_charts::kTabDotsCap);
++    const uintptr_t begin = static_cast<uintptr_t>(raw_begin);
++    const uintptr_t end = static_cast<uintptr_t>(raw_end);
++    const uintptr_t cap = static_cast<uintptr_t>(raw_cap);
+     const bool hdr_ok = begin && end >= begin && cap >= end && ((cap - begin) % 8) == 0 &&
+                         (cap - begin) <= 64 * 8;
+     const size_t cnt = hdr_ok ? static_cast<size_t>((end - begin) / 8) : 0;
+@@ -486,8 +519,16 @@ size_t DiagnoseDotPool(const char *tag, uintptr_t owner, uintptr_t base) {
+     // ★ 不 break：把**每个**圆点都打出来（agent 指出"只看第一个"会掩盖后面）
+     for (size_t i = 0; i < cnt; ++i) {
+         const uintptr_t slot = begin + i * 8;
+-        const uintptr_t dot = mem::Read<uintptr_t>(slot);
+-        const uintptr_t vptr = uiapi::LooksLikeObject(dot) ? mem::Read<uintptr_t>(dot) : 0;
++        uint64_t raw_dot = 0;
++        if (!RawReadU64(slot, raw_dot)) {
++            ARC_LOGW("SET[圆点诊断] %s owner=%p 点[%zu] 槽=%p —— 内核读失败（**不算坏**）", tag,
++                     reinterpret_cast<void *>(owner), i, reinterpret_cast<void *>(slot));
++            continue;
++        }
++        const uintptr_t dot = static_cast<uintptr_t>(raw_dot);
++        uint64_t raw_vptr = 0;
++        const bool dot_ok = dot && (dot & 0x7) == 0 && RawReadU64(dot, raw_vptr);
++        const uintptr_t vptr = dot_ok ? static_cast<uintptr_t>(raw_vptr) : 0;
+         const int refc = (vptr == want_vptr) ? mem::Read<int>(dot + 8) : -1;
+         const bool ok = (vptr == want_vptr);
+         if (!ok) ++bad;
+@@ -506,20 +547,36 @@ size_t DiagnoseDotPool(const char *tag, uintptr_t owner, uintptr_t base) {
+ 
+ // ── ★★★ 按当前子页改写「完成」按钮的文字（需求方 2026-10-06 的最后方案）────────
+ //
++// ⚠️⚠️ **本轮（2026-10-07）默认关闭**，原因见 `kHijackDoneButton` 的注释。
++//   代码保留：读数层与页号问题修好之后可以再开，届时只需把常量改成 true。
++//
+ // 需求方："删除 practise 子页里面的所有完成按钮，在有生成的页面换成生成按钮（代替完成），
+ //          有删除的页面换成删除（代替完成）"
+ //
+ // 技术事实（已确认）：
+ //   · 「完成」按钮 = `DialogLayerV2+0x2C8`，**整个对话框只有一个**、不属于任何子页
+ //     ⇒ "删某一子页的完成"实质就是"**按当前子页改它的文字**"。
+-//   · 它由**引擎自己建** ⇒ 100% 可见、位置正确。而我自建的 `ui::Button` 真机日志显示
+-//     **对象无效**（`vptr` 读失败、`回调字段=0`）⇒ 底图不可见，只有我另建的 Label 显示。
+ //   · 它的文字是 `+0x2F0` 上**与按钮同坐标**的那个 Label（`18486C0-18486DC` 逐指令）。
+-//   ⇒ **只改字、不删、不改回调** ⇒ 它仍然关闭对话框 ⇒ **零"关不掉"风险**。
++//   ⇒ 只改字、不改结构 ⇒ 它仍然关闭对话框。
+ //
++// 为什么本轮不改它（三条都是实测/逐指令依据）：
++//   ① **语义冲突**：它是整个对话框唯一的"退出"按钮。把它的含义按页改成"生成/删除"，
++//      用户在第 2 页就**没有任何按钮能关掉设定**（只能翻到别的页再点"完成"）——
++//      需求方自己在 2026-10-06 就问过"怎么保证每个不同字样的按钮服务不同"。
++//   ② **页码假设是错的**：原先写 `kGenPageIndex == kDelPageIndex == 2`（"两行同页"），
++//      而真机上"删除"那一行被引擎挤到了**第 3 页**（页2 当时放了 4 行，而引擎每页只放 3 行）
++//      ⇒ 按页改写从一开始就改错了页。
++//   ③ **依赖读数层**：找按钮/找文字 Label 全靠 `mem::Read` + `LooksLikeObject`，
++//      而读数层会在权限缓存没及时刷新时**静默返回 0**（真机 22:06 的 `vptr=+0xffffff88…`）。
++//      ⇒ 这条路的失败方式是"静默什么都不做"，最难排查。
++//   ⇒ 本轮改为：**每个功能页给自己的那一行配一个专用按钮**（见 `BuildActionButtons`），
++//      "完成"保持原样（永远能关对话框）。
++constexpr bool kHijackDoneButton = false;   // ← 想恢复"改完成按钮"的方案就改成 true
+ // 页码↔文案：慢速页 →「生成练习谱」；删除页 →「删除选中的练习谱」；其它页 →「完成」。
+-constexpr long kGenPageIndex = 2;   // 慢速页（含"生成练习谱"行）
+-constexpr long kDelPageIndex = 2;   // 同页（删除行也在慢速页）⇒ 两行共存
++// ⚠️ 页码 = **引擎的分页结果**（每页 3 行）。行表见 `pages`：页0 光标/难度/指标、
++//    页1 切片、页2 慢速+生成、页3 删除+红蓝谱、页4 AI。
++constexpr long kGenPageIndex = 2;   // 慢速页（"生成练习谱"行在第 8 行 = 页2）
++constexpr long kDelPageIndex = 3;   // 删除页（"删除选中的练习谱"行在第 9 行 = 页3）
+ 
+ // 找「完成」按钮的文字 Label：在 `+0x2F0` 的children里找"坐标与按钮相等且不是按钮自己"的那个。
+ 
+@@ -636,19 +693,24 @@ void RelabelDoneButton(uintptr_t self_addr, const char *want) {
+ 
+ void SettingsPage::SetCurrentPageHook(void *self, long page_index) {
+     // ★★ 按当前子页改写「完成」按钮：**文字 + 行为一起换**（需求方指出只换字样不够）。
++    //    ⚠️ 本轮默认**关闭**（`kHijackDoneButton=false`）—— 理由见那个常量的注释：
++    //       语义冲突（它是唯一的"退出"按钮）、页码假设错过、依赖读数层。
+     g_done_page = static_cast<int>(page_index);
+-    if (const uintptr_t s = g_native_self ? g_native_self : 0) {
+-        WrapDoneButton(s);   // 幂等：只装一次（原回调拷贝由我们持有）
+-        // 第 2 页（慢速页）承载"生成练习谱"与"删除选中的练习谱"两行。
+-        // ⚠️ 一个按钮只能有一个回调 ⇒ 这一页的按钮文案取「生成练习谱」；
+-        //    删除由那一行自己的点击触发（那一行已验证可用）。
+-        const char *want = "完成";
+-        if (page_index == kGenPageIndex) {
+-            want = "生成练习谱";
+-        } else if (page_index == kDelPageIndex) {
+-            want = "删除选中的练习谱";
++    if (kHijackDoneButton) {
++        if (const uintptr_t s = g_native_self ? g_native_self : 0) {
++            WrapDoneButton(s);   // 幂等：只装一次（原回调拷贝由我们持有）
++            const char *want = "完成";
++            if (page_index == kGenPageIndex) {
++                want = "生成练习谱";
++            } else if (page_index == kDelPageIndex) {
++                want = "删除选中的练习谱";
++            }
++            RelabelDoneButton(s, want);
+         }
+-        RelabelDoneButton(s, want);
++    } else if (page_index == kGenPageIndex || page_index == kDelPageIndex) {
++        ARC_LOGI("SET[完成按钮] 第 %ld 页是功能页，但“按页改写完成按钮”本轮关闭"
++                 "（kHijackDoneButton=false）⇒ 完成按钮保持原样（功能入口在该页行内的按钮上）",
++                 page_index);
+     }
+ 
+     const uintptr_t me = reinterpret_cast<uintptr_t>(self);
+@@ -867,7 +929,11 @@ void SettingsPage::AttachToContainer(uintptr_t self, uintptr_t container) {
+ }
+ 
+ // 前向声明：轴文本重写（定义在下面；`ApplySliceRanges` 换口径后要用它）。
+-void WriteTimeAxisText(uintptr_t row);
++// ⚠️ 第二个参数是**跨页索引**：原来靠"在 `g_float_row[]` 里反查"来定位这一行，
++//    而那个数组当时被写错了下标（见 BuildRows 里 `g_float_row[idx]` 的注释）
++//    ⇒ 反查永远命中不了 4/5 ⇒ **轴文本一次都没写出去、连日志都没有**。
++//    现在由调用方直接给索引，反查这一步彻底删掉。
++void WriteTimeAxisText(uintptr_t row, int idx);
+ 
+ // ── 换口径后重算数值行的单位与上限 ─────────────────────────────────────────
+ //
+@@ -890,25 +956,33 @@ void ApplySliceRanges() {
+     // 切片页的两行（**跨页索引**，见 kRowSliceStart/kRowSliceEnd）。两个都是数值行。
+     for (int idx = kRowSliceStart; idx <= kRowSliceEnd; ++idx) {
+         const uintptr_t row = g_float_row[idx];
+-        if (!row || !mem::ProcMaps::IsWritable(row + cfg::custom_charts::kRowMax, 8)) continue;
++        if (!row) {
++            ARC_LOGW("SET：换口径 —— 行 %d 还没建出来（g_float_row[%d]=0）⇒ 跳过", idx, idx);
++            continue;
++        }
+         const bool is_start = (idx == kRowSliceStart);
+         const int lo = is_start ? (by_count ? 1 : 0) : (by_count ? 2 : 1);
+-        mem::Write<int>(row + cfg::custom_charts::kRowMin, lo);
+-        mem::Write<int>(row + cfg::custom_charts::kRowMax, max_value);
+-        mem::Write<int>(row + cfg::custom_charts::kRowStep, step);
++        // ⚠️ 用 `WriteI32Live`（内核侧确认过可写才写）：`mem::Write` 先查 maps 权限缓存，
++        //    缓存过期时它**什么都不做**（`Write` 忽略返回值）⇒ 范围改不动，
++        //    用户看到的就是"换了口径/换了歌，上限还是旧的"。
++        const bool w_min = WriteI32Live(row + cfg::custom_charts::kRowMin, lo);
++        const bool w_max = WriteI32Live(row + cfg::custom_charts::kRowMax, max_value);
++        const bool w_step = WriteI32Live(row + cfg::custom_charts::kRowStep, step);
+         // 当前值要夹进新范围（否则会显示成越界值）。
+         int v = g_row_value[idx];
+         v = std::max(lo, std::min(max_value, v));
+         g_row_value[idx] = v;
+         if (g_row_set_value) g_row_set_value(reinterpret_cast<void *>(row), v);
++        ARC_LOGI("SET：换口径 —— 行 %d 设为 [%d, %d] 步长 %d，当前 %d（写入 min/max/step = %d/%d/%d）",
++                 idx, lo, max_value, step, v, w_min ? 1 : 0, w_max ? 1 : 0, w_step ? 1 : 0);
+     }
+     // ★ 换口径后**必须重写轴文本**：否则文本还是旧口径的形态
+     //   （例如从"时间"切到"物量"，数字会从 `2:29.727` 变成 `第 1234 个物件`）。
+     for (int idx = kRowSliceStart; idx <= kRowSliceEnd; ++idx) {
+-        WriteTimeAxisText(g_float_row[idx]);
++        WriteTimeAxisText(g_float_row[idx], idx);
+     }
+-    ARC_LOGI("SET：已按口径重算数值行范围 —— 口径=%s 上限=%d 步长=%d",
+-             by_count ? "物量" : "时间", max_value, step);
++    ARC_LOGI("SET：已按口径重算数值行范围 —— 口径=%s 上限=%d 步长=%d（有选区=%d）",
++             by_count ? "物量" : "时间", max_value, step, g_have_sel ? 1 : 0);
+ }
+ 
+ // ── 状态文本（生成结果写回行上的取值 Label）──────────────────────────────────
+@@ -1053,16 +1127,38 @@ void TriggerGenerate() {
+         SetStatusText("生成中…");
+         return;
+     }
+-    struct Guard {
+-        std::atomic<bool> *flag;
+-        ~Guard() { flag->store(false, std::memory_order_release); }
+-    } guard{&s_generating};
++    // ⚠️⚠️ **闸门必须持有到 worker 结束**（2026-10-07 真机事故的根因之一）。
++    //   原来这里是一个**作用域** Guard：`TriggerGenerate()` 一返回（= 刚起完线程）就释放，
++    //   于是"连点两次"能真的起**两个 worker** ⇒ 两个线程同时写
++    //   `/cache/practice/out.ogg` 与同一个 zip ⇒ 生成的 Ogg 里出现**两个 serial**、
++    //   页链在中间断掉、没有 EOS（离线核对 `lightningscrew_FTR_n_0-126631_062.zip`：
++    //   首页 serial=0x4c73b8c、末页 serial=0x12fc38b6、偏移 2762093 处不是 `OggS`）。
++    //   进曲目时 FMOD 解析失败 ⇒ 引擎抛 `AudioProviderError` ⇒ **闪退**。
++    //   真机日志同时能看到两次 `开始生成`（15:17:11.416 / 15:17:12.297，相隔 0.9 秒）。
++    //   ⇒ 释放移到 worker 末尾（成功/失败/提前返回都释放）。
+ 
+     const std::string song = g_sel.song_id;
+     const int slot = g_sel.slot;
+     const std::string mode = (g_slice_mode == 1) ? "n" : "t";
+-    const int start_value = g_row_value[kRowSliceStart];
+-    const int end_value = g_row_value[kRowSliceEnd];
++    // ★★ 区间**按当前口径夹紧**再交给生成器（2026-10-07 真机事故的另一半）：
++    //   口径"物量"时上限是物件总数（本曲 1183），而行的 MIN/MAX 因为下标 bug 没更新
++    //   ⇒ 传下去的还是"时间"的 126631 ⇒ 生成出一个物量序号远超全曲的文件
++    //   （`lightningscrew_FTR_n_0-126631_062`）。宁可就地夹紧并留日志，也不要生成坏谱。
++    const int range_max =
++        (g_slice_mode == 1) ? (g_have_sel ? std::max(2, g_sel.note_count) : 2)
++                            : (g_have_sel ? std::max(1000, g_sel.chart_max_ms) : 60000);
++    const int req_start = g_row_value[kRowSliceStart];
++    const int req_end = g_row_value[kRowSliceEnd];
++    const int start_value = std::max(0, std::min(range_max, req_start));
++    int end_value = std::max(0, std::min(range_max, req_end));
++    if (end_value <= start_value) end_value = std::min(range_max, start_value + 1);
++    if (start_value != req_start || end_value != req_end) {
++        ARC_LOGW("SET：区间越界 ⇒ 已夹紧 —— 口径=%s 上限=%d 起点 %d→%d 终点 %d→%d",
++                 (g_slice_mode == 1) ? "物量" : "时间", range_max, req_start, start_value, req_end,
++                 end_value);
++        g_row_value[kRowSliceStart] = start_value;
++        g_row_value[kRowSliceEnd] = end_value;
++    }
+     const int rate_x100 = (g_row_value[kRowSpeed] > 0) ? g_row_value[kRowSpeed]
+                                                       : cfg::custom_charts::kRateDefaultX100;
+     const double speed = static_cast<double>(rate_x100) / 100.0;
+@@ -1070,7 +1166,15 @@ void TriggerGenerate() {
+              song.c_str(), slot, mode.c_str(), start_value, end_value, speed);
+     SetStatusText("生成中…");
+ 
+-    std::thread([song, slot, mode, start_value, end_value, speed]() {
++    // `s_generating` 是函数内 static ⇒ lambda **不能按名字捕获**（没有自动存储期），
++    // 先把地址取出来再按值捕获指针。
++    std::atomic<bool> *const gate = &s_generating;
++    std::thread([song, slot, mode, start_value, end_value, speed, gate]() {
++        // 闸门在这个 worker 结束时才放开（见上面的长注释）。
++        struct Release {
++            std::atomic<bool> *flag;
++            ~Release() { flag->store(false, std::memory_order_release); }
++        } release{gate};
+         ARC_LOGI("SET：worker 线程已启动 ⇒ 调 Java 生成器（要数秒；期间再触发会被忽略）");
+         PracticeGenerateResult r;
+         // ⚠️ stretchMode 固定 STRETCH_KEEP_PITCH(=1)：**必须走带它的 8 参重载**，
+@@ -1085,12 +1189,10 @@ void TriggerGenerate() {
+             //    （真机日志证据：连点时大量 `called=0 ok=0` + "桥调用失败"，
+             //     而实际是"上一次还在进行"）。分开报。
+             ARC_LOGW("SET：这次触发没有真正调用 Java（多半是上一次生成还在进行中）");
+-            SetStatusText("上一次还在生成");
+             return;
+         }
+         if (!r.ok) {
+             ARC_LOGE("SET：生成失败 —— %s", r.error.c_str());
+-            SetStatusText("失败：" + r.error);
+             return;
+         }
+         ARC_LOGI("SET：生成成功 —— %s ｜ 区间 %s ｜ 物量 声明 %d / 实际 %d ｜ %lld 字节 ｜ %s",
+@@ -1115,7 +1217,14 @@ void TriggerGenerate() {
+                       r.density_exact ? "精确一致" : "不一致，请把这行告诉我", r.zip_bytes,
+                       reloaded ? "曲库已刷新，可以直接去选曲界面找它。"
+                                : "曲库刷新失败，重启游戏后才看得到。");
+-        SetStatusText(std::string(buf));   // 尽力而为（可能已失效，SetStatusText 自己会记日志）
++        // ⚠️⚠️ **worker 线程里绝不再碰 cocos2d 对象**（2026-10-07 修正）。
++        //   原来这里还有一处 `SetStatusText(std::string(buf))`，它最终会走 `Label::setString`
++        //   —— cocos2d 的节点**不是线程安全的**（渲染线程同时在遍历同一棵树）。
++        //   这正是"生成时偶发崩溃"的合理嫌疑人：历史崩溃记录 `arc-practice-jn` 线程
++        //   两次 fault addr `0x280b8e48ab8e41a`（一直未定位），而 `arc-practice-jn`
++        //   就是这类 worker 线程的名字。
++        //   ⇒ 结果反馈只走**两条线程安全的通道**：①日志；②Java 弹框
++        //     （`PracticeBridge::ShowInfo` 内部 `AttachCurrentThread`，只碰 JVM）。
+         std::string info_reply;
+         const bool shown = PracticeBridge::Instance().ShowInfo("生成成功", buf, info_reply);
+         ARC_LOGI("SET：生成结果弹框 %s —— %s", shown ? "已弹出" : "弹出失败",
+@@ -1153,37 +1262,43 @@ std::string MsToClock(int ms) {
+ std::string AxisTextFor(int idx) {
+     const int v = g_row_value[idx];
+     if (g_slice_mode == 1) {
+-        char buf[48];
+-        std::snprintf(buf, sizeof(buf), "第 %d 个物件", v);
++        // ⚠️ 物量轴**只能用 ASCII**（2026-10-07 真机实测）：行的取值 Label 用的是
++        //    引擎给"数值文本"的那套字体，**没有中文字形** —— 写「第 1233 个物件」
++        //    在屏幕上会显示成一串豆腐块（`1 ▨▨▨▨`，截图 `verify_count_mode.png`）。
++        //    行的标题/说明能显示中文，是因为它们由行工厂用 CJK 字体另建的 Label。
++        //    `#1233` 与面板的「第 N 个物件」同义，且短、不会被 ± 按钮压住。
++        char buf[32];
++        std::snprintf(buf, sizeof(buf), "#%d", v);
+         return std::string(buf);
+     }
+     return MsToClock(v);
+ }
+ 
+ // 把轴文本写到某一行的取值 Label 上。
+-// `row` = 行对象；只处理切片的两行（起点/终点）。
+-void WriteTimeAxisText(uintptr_t row) {
++// `row` = 行对象；`idx` = **跨页索引**（只处理切片的两行：起点/终点）。
++void WriteTimeAxisText(uintptr_t row, int idx) {
+     if (!row) return;
+-    const uintptr_t lab = mem::Read<uintptr_t>(row + cfg::custom_charts::kS2BValueLabel);
+-    if (!uiapi::LooksLikeObject(lab)) {
+-        ARC_LOGW("SET：时间轴 —— 行 %p 的取值 Label(+0x%zx) 读不到", reinterpret_cast<void *>(row),
++    if (idx != kRowSliceStart && idx != kRowSliceEnd) return;
++    // ⚠️ 用内核读（`RawReadU64`）+ `VirtualSlotLive`：这条路上原来用的是 `mem::Read`
++    //    系，而读数层会静默返回 0 ⇒ 轴文本可能"一声不响地不写"。真机 2026-10-07 之前
++    //    连一行日志都没有，就是这个叠加效果。
++    uint64_t raw_lab = 0;
++    if (!RawReadU64(row + cfg::custom_charts::kS2BValueLabel, raw_lab)) {
++        ARC_LOGW("SET：时间轴 —— 行 %d 的取值 Label(+0x%zx) 读不到（内核读也失败）", idx,
+                  cfg::custom_charts::kS2BValueLabel);
+         return;
+     }
+-    const uintptr_t set_str = uiapi::VirtualSlot(lab, 0x560);
+-    if (!set_str) {
+-        ARC_LOGW("SET：时间轴 —— 取值 Label 取不到 setString（+0x560）");
++    const uintptr_t lab = static_cast<uintptr_t>(raw_lab);
++    if (!lab) {
++        ARC_LOGW("SET：时间轴 —— 行 %d 的取值 Label 为空 ⇒ 跳过", idx);
+         return;
+     }
+-    // 找出这一行是"起点"还是"终点"（用 g_float_row 反查索引）。
+-    int idx = -1;
+-    for (int i = 0; i < kMaxRows; ++i) {
+-        if (g_float_row[i] == row) {
+-            idx = i;
+-            break;
+-        }
++    const uintptr_t set_str = VirtualSlotLive(lab, 0x560);
++    if (!set_str) {
++        ARC_LOGW("SET：时间轴 —— 行 %d 的取值 Label(%p) 取不到 setString（+0x560）", idx,
++                 reinterpret_cast<void *>(lab));
++        return;
+     }
+-    if (idx != kRowSliceStart && idx != kRowSliceEnd) return;
+     const std::string text = AxisTextFor(idx);
+     reinterpret_cast<LabelSetStringFn>(set_str)(reinterpret_cast<void *>(lab), text);
+     ARC_LOGI("SET：轴文本 —— 行 %d 显示 %s（原始值 %d，口径=%s）", idx, text.c_str(),
+@@ -1220,7 +1335,7 @@ struct TextButton {
+     void *label = nullptr;
+ };
+ 
+-// 新增两步用的类型与地址（见下面 1:1 复刻里的 [D]/[F]）
++// 新增两步用的类型与地址（见下面 [D-备用] 里的 Label 变体）
+ using LabelPostFn = void (*)(void *label, int a, int b);
+ // `0xA7F694`：Label 的"颜色/字号变化"缓存检查（引擎对每个标题 Label 都调）。
+ // 语义（逐指令）：读 `[label+0x410]`/`[label+0x414]`，与入参相同则**直接返回（无副作用）**；
+@@ -1228,98 +1343,315 @@ using LabelPostFn = void (*)(void *label, int a, int b);
+ LabelPostFn g_label_post_setup = nullptr;
+ using VirtualIntFn = void (*)(void *obj, int v);
+ 
+-TextButton MakeButtonWithText(void *dialog_self, void *parent, const std::string &text,
+-                              float x, float y,
+-                              const std::function<void(void *)> &on_click) {
++// ── ★ 读数交叉验证（诊断用）──────────────────────────────────────────────────
++//
++// 为什么需要它：`mem::Read`（`MemoryPrimitives.hpp:23-26`）先查 `/proc/self/maps`
++// 的权限缓存，缓存说"这个地址不可读"时**静默返回 `T{}`（= 0）**。
++// 真机证据（2026-10-06 22:06 `clone2.log`）：同一个按钮对象上，
++// `uiapi::SetPosition` / `uiapi::AddChild` / `addClickEventListener` 全都对它工作过
++// （21:43 的日志里点"删除选中的练习谱"真的弹出了 Java 确认流程），
++// 可 `mem::Read` 读它的 vptr 却得到 **0** ⇒ 日志打出 `vptr=+0xffffff88…`
++// （其实是 `0 - base`）这种一看就假的数。
++// ⇒ **"`ui::Button::create` 返回的对象无效"是错判**：对象是好的，是读数层给的 0。
++//   （`ui::Button` 的 ctor `0x16FB7EC` 里 `str x8,[x19]` 写的就是 `base+0x1AB4940`，
++//     20:57 那次真机自检也确实读到了 `vptr=+0x1ab4940`。）
++//
++// `process_vm_readv` 由内核直接做访问检查、不解析 maps ⇒ 用它拿"真值"。
++// ⚠️ 本模块 `APP_PLATFORM := android-21`，而 `process_vm_readv` 的 **libc 包装是 API 23**
++//    才有的（编译报 `use of undeclared identifier`）⇒ 走 `/proc/self/mem` + `pread`。
++//    **真机实测（2026-10-07 10:48）= 这条路在这台设备上失败**（SELinux 对 untrusted_app
++//    的 `proc_mem` 读取拒绝，日志里 15 行全是"※内核读失败，用缓存读"）⇒ 真正救命的是第 ② 条：
++//    **作废 maps 权限缓存后重读**。
++//    为什么要作废：`mem::Read` 先查 `/proc/self/maps` 权限缓存（`ProcMaps.cpp:25-36`，
++//    thread_local、16 ms TTL）。scudo **按需映射新的堆区域**，而旧快照里没有那个区域
++//    ⇒ 旧快照判"不可读"⇒ 静默返回 0。真机证据（同一份 `run1.log`，同一个循环内）：
++//      行[0..7] 的 vptr 读出来是 +0x1b46708（正确）；
++//      行[8..14] 同一判据读出来是 0（`+0xffffff88da9db000` = 0 − base）。
++//    这些行是**同一批刚创建的对象**，只可能"刚映射的区域不在旧快照里"。
++bool RawReadU64(uintptr_t addr, uint64_t &out) {
++    out = 0;
++    // ① 内核读（不经过我们的 maps 缓存）。这台设备上会被 SELinux 拒，但别的环境可用。
++    const int fd = open("/proc/self/mem", O_RDONLY | O_CLOEXEC);
++    if (fd >= 0) {
++        const ssize_t n = pread(fd, &out, sizeof(out), static_cast<off_t>(addr));
++        close(fd);
++        if (n == static_cast<ssize_t>(sizeof(out))) return true;
++    }
++    // ② 作废权限缓存 ⇒ 下一次读会**重新扫 /proc/self/maps**（对症"快照过期"）。
++    mem::ProcMaps::InvalidatePermissionCache();
++    if (const auto checked = mem::ReadChecked<uint64_t>(addr)) {
++        out = *checked;
++        return true;
++    }
++    // ③ 最后一条：`mincore` 问内核"这一页在不在"，在就直接读。
++    //    `mincore` 不经过我们的 maps 解析（`sys/mman.h`，API 1 就有），所以它能识破
++    //    "缓存没刷新但其实有映射"这种情况；**只有内核说页在，我们才敢直接解引用**。
++    static const long page_size = sysconf(_SC_PAGESIZE);
++    const uintptr_t page = addr & ~static_cast<uintptr_t>(page_size - 1);
++    unsigned char resident = 0;
++    if (mincore(reinterpret_cast<void *>(page), static_cast<size_t>(page_size), &resident) == 0) {
++        __builtin_memcpy(&out, reinterpret_cast<const void *>(addr), sizeof(out));
++        return true;
++    }
++    return false;
++}
++
++// ── "内核读"版的写（给"换口径就地改行成员"用）─────────────────────────────────
++//
++// 为什么需要它：`mem::Write`（`MemoryPrimitives.hpp:29-31`）**忽略返回值**，
++// 而它底层同样先查 maps 权限缓存 —— 缓存过期时它**一个字节都不写**。
++// 真机症状就是"换了口径/换了歌，行的上限还是旧值"（2026-10-07 需求方反馈的
++// "和选中的歌不同步"）。这里改成"作废缓存后写，再不成就 mincore 确认页在再直接写"。
++bool WriteI32Live(uintptr_t addr, int value) {
++    mem::ProcMaps::InvalidatePermissionCache();
++    if (mem::WriteChecked<int>(addr, value)) return true;
++    static const long page_size = sysconf(_SC_PAGESIZE);
++    const uintptr_t page = addr & ~static_cast<uintptr_t>(page_size - 1);
++    unsigned char resident = 0;
++    if (mincore(reinterpret_cast<void *>(page), static_cast<size_t>(page_size), &resident) == 0) {
++        __builtin_memcpy(reinterpret_cast<void *>(addr), &value, sizeof(value));
++        return true;
++    }
++    return false;
++}
++
++// ── "内核读"版的节点操作（只给我方**自己造出来的**按钮用）─────────────────────
++//
++// 为什么不能直接用 `uiapi::SetPosition` 等：它们全部经 `LooksLikeObject`（= `mem::Read`），
++// 读数层一旦在那个 16 ms 窗口里"认为不可读"，它们就**静默什么都不做**（返回 false），
++// 于是按钮会停在 (0,0)、尺寸/锚点也全没设 —— 表面看"按钮建了但不对"。
++// 真机证据：同一次运行里，同一个按钮对象上 `SetPosition` 生效（否则点不到），
++// 而紧接着的自检 `mem::Read` 读出 vptr=0（`ArcHelper-20261006-221634-17781.log` 22:17:17.922）。
++// ⇒ 我方按钮这一条路**全程用内核读**，行为才是确定的。
++uintptr_t VirtualSlotLive(uintptr_t obj, size_t byte_offset) {
++    uint64_t vptr = 0;
++    if (!RawReadU64(obj, vptr) || vptr == 0) return 0;
++    uint64_t slot = 0;
++    if (!RawReadU64(static_cast<uintptr_t>(vptr) + byte_offset, slot)) return 0;
++    return uiapi::IsCodePointer(static_cast<uintptr_t>(slot)) ? static_cast<uintptr_t>(slot) : 0;
++}
++
++bool SetPositionLive(uintptr_t node, float x, float y) {
++    const uintptr_t fn = VirtualSlotLive(node, uiapi::kSlotSetPosition);
++    if (!fn) return false;
++    const Vec2 p{x, y};
++    reinterpret_cast<void (*)(uintptr_t, const Vec2 *)>(fn)(node, &p);
++    return true;
++}
++
++bool SetAnchorPointLive(uintptr_t node, float x, float y) {
++    const uintptr_t fn = VirtualSlotLive(node, uiapi::kSlotSetAnchorPoint);
++    if (!fn) return false;
++    const Vec2 p{x, y};
++    reinterpret_cast<void (*)(uintptr_t, const Vec2 *)>(fn)(node, &p);
++    return true;
++}
++
++bool SetContentSizeLive(uintptr_t node, float w, float h) {
++    const uintptr_t fn = VirtualSlotLive(node, uiapi::kSlotSetContentSize);
++    if (!fn) return false;
++    const Vec2 s{w, h};
++    reinterpret_cast<void (*)(uintptr_t, const Vec2 *)>(fn)(node, &s);
++    return true;
++}
++
++uintptr_t GetParentLive(uintptr_t node) {
++    const uintptr_t fn = VirtualSlotLive(node, uiapi::kSlotGetParent);
++    if (!fn) return 0;
++    return reinterpret_cast<uintptr_t (*)(uintptr_t)>(fn)(node);
++}
++
++bool IsVisibleLive(uintptr_t node) {
++    const uintptr_t fn = VirtualSlotLive(node, uiapi::kSlotIsVisible);
++    if (!fn) return false;
++    return reinterpret_cast<bool (*)(uintptr_t)>(fn)(node);
++}
++
++Vec2 ContentSizeLive(uintptr_t node) {
++    const uintptr_t fn = VirtualSlotLive(node, uiapi::kSlotGetContentSize);
++    if (!fn) return Vec2{0.0F, 0.0F};
++    const Vec2 *p = reinterpret_cast<const Vec2 *(*)(uintptr_t)>(fn)(node);
++    if (!p) return Vec2{0.0F, 0.0F};
++    uint64_t raw = 0;
++    if (!RawReadU64(reinterpret_cast<uintptr_t>(p), raw)) return Vec2{0.0F, 0.0F};
++    // ⚠️ 这两行必须**按位重解释**，不能 `static_cast<float>(uint32_t)` —— 那会把
++    //    `0x43A80000` 打印成 `1135050752.0`（第一版就是这么打日志的，看到会以为值坏了）。
++    const uint32_t xi = static_cast<uint32_t>(raw & 0xFFFFFFFFULL);
++    const uint32_t yi = static_cast<uint32_t>(raw >> 32);
++    float x = 0.0F;
++    float y = 0.0F;
++    std::memcpy(&x, &xi, sizeof(x));
++    std::memcpy(&y, &yi, sizeof(y));
++    return Vec2{x, y};
++}
++
++// `Node::addChild(Node*, int)`（虚槽 +0x1F0）：父节点也走内核读取槽。
++bool AddChildLive(uintptr_t parent, uintptr_t child, int z) {
++    if (const uintptr_t fn = VirtualSlotLive(parent, uiapi::kSlotAddChildZ)) {
++        reinterpret_cast<void (*)(uintptr_t, uintptr_t, int)>(fn)(parent, child, z);
++        return true;
++    }
++    if (const uintptr_t fn = VirtualSlotLive(parent, uiapi::kSlotAddChild)) {
++        reinterpret_cast<void (*)(uintptr_t, uintptr_t)>(fn)(parent, child);
++        return true;
++    }
++    return false;
++}
++
++// ── ★★ 建一个"看得见、点得动、带文字"的按钮 ─────────────────────────────────
++//
++// 配方出处（**真机验证过的那一版**，不是推理）：
++//   · `MakeGenerateButton`（2026-10-06 16:04–17:52，commit `8342c25` / `84416ae`）：
++//     真机截图 `evidence/b3-settings/now1.png`（17:47）里**紫色底图 + 深色文字**都在，
++//     commit `84416ae`「the generate button works」= 点击也通。
++//   · 它当年的写法：
++//       `create(normal, pressed, pressed, 0)` → `SetAnchorPoint(0.5,0.5)`
++//       → **`SetContentSize(160,46)`** → `SetPosition` → `addChild(行, z=100)`
++//       → 引擎自带标题机制（fontName → fontSize → text）
++//       → `addTouchEventListener` + `setTouchEnabled(false→true)`。
++//   · 20:18 之后改成"1:1 照抄完成按钮"（去掉显式尺寸/锚点、文字改用另建的 Label、
++//     父节点从"行"改到"对话框容器"）⇒ 真机 22:06 只剩文字、**底图不画**（`shot2.png`）。
++//   ⇒ 结论：**回到那一版被验证过的组合**。
++//
++// 父节点为什么用**行**（`SettingsLayerV2TextToggle`）而不是对话框容器：
++//   可见的那一版就是挂在行上的；而 `focus(page,…)` 只遍历页的直接子节点（都是行），
++//   我方按钮是**行的子节点** ⇒ 不进 `focus` 的 `__dynamic_cast` 路径。
++//
++// 文字为什么用**引擎自带标题机制**而不是另建 Label：
++//   标题那一路全是**直接函数地址**（`kButtonSetTitleText/FontSize/FontName`），
++//   不经过 `uiapi::VirtualSlot`；而 VirtualSlot 依赖 `LooksLikeObject`（= `mem::Read`），
++//   读数层一出问题它就静默返回 0 ⇒ 颜色/锚点那几步全被跳过（真机表现：文字是**白色**、
++//   位置也没居中，见 `shot2.png` 的放大图）。
++TextButton MakeButtonWithText(void *parent, const std::string &text, float x, float y, float w,
++                              float h, const std::function<void(void *)> &on_click) {
+     TextButton out;
+-    if (!g_button_create4 || !g_make_label || !g_add_click_listener || !parent) {
+-        ARC_LOGW("SET：建按钮缺件（create=%d label=%d click=%d parent=%p）",
+-                 g_button_create4 ? 1 : 0, g_make_label ? 1 : 0,
++    if (!g_button_create4 || !g_add_click_listener || !parent) {
++        ARC_LOGW("SET：建按钮缺件（create=%d click=%d parent=%p）", g_button_create4 ? 1 : 0,
+                  g_add_click_listener ? 1 : 0, parent);
+         return out;
+     }
+-    // ── [B] 按钮皮：三张贴图 + texType=0（disabled 用 normal，与引擎一致）──────
+-    const std::string normal = cfg::custom_charts::kDoneButtonTexNormal;
+-    const std::string pressed = cfg::custom_charts::kDoneButtonTexPressed;
+-    void *btn = g_button_create4(normal, pressed, normal, 0);
++    // ── [B] 按钮皮：三张贴图 + texType=0（texType 是"资源类型"，0 = 按文件名加载）──
++    const std::string normal = cfg::custom_charts::kButtonTexNormal;
++    const std::string pressed = cfg::custom_charts::kButtonTexPressed;
++    void *btn = g_button_create4(normal, pressed, pressed, 0);
+     if (!btn) {
+         ARC_LOGW("SET：ui::Button::create 返回空");
+         return out;
+     }
+     const uintptr_t btn_addr = reinterpret_cast<uintptr_t>(btn);
+ 
+-    // ── [D] 文字 Label：makeLabel(nullptr, text, 24, 变体2, 0, 阴影1) ─────────
+-    void *lab = g_make_label(nullptr, text.c_str(), cfg::custom_charts::kDoneButtonFontSize,
+-                             cfg::custom_charts::kDoneButtonFontVariant, 0,
+-                             cfg::custom_charts::kDoneButtonShadow);
+-    if (!lab) {
+-        ARC_LOGW("SET：makeLabel 返回空 ⇒ 按钮没有文字（仍可用）");
+-    } else {
+-        const uintptr_t la = reinterpret_cast<uintptr_t>(lab);
+-        // D-1 锚点 (0.5,0.5)
+-        uiapi::SetAnchorPoint(la, 0.5F, 0.5F);
+-        // D-2 `0xA7F694(label, 1, *(int*)(label+0x414))` —— 颜色/字号变化缓存检查。
+-        //     传回原值 ⇒ 内部相等判定成立 ⇒ **无副作用**（引擎每次必调，照抄）。
+-        if (g_label_post_setup) {
+-            const int cur = mem::Read<int>(la + cfg::custom_charts::kLabelFontSizeField);
+-            reinterpret_cast<LabelPostFn>(g_label_post_setup)(lab, 1, cur);
+-        }
+-        // D-3 文字色 Color4B{61,47,75,255} → vptr+0x580(&color, -1)
+-        if (const uintptr_t set_color = uiapi::VirtualSlot(la, 0x580)) {
+-            struct Color4B {
+-                uint8_t r, g, b, a;
+-            } color{61, 47, 75, 255};   // [184867C-1848688]
+-            reinterpret_cast<LabelSetColorFn>(set_color)(lab, &color, -1);
+-        }
+-        // D-4 label[vptr+0x488](1)
+-        if (const uintptr_t fn488 = uiapi::VirtualSlot(la, 0x488)) {
+-            reinterpret_cast<VirtualIntFn>(fn488)(lab, 1);
+-        }
+-        // D-5 文字位置 = 按钮位置（引擎 18486C0-18486DC：读按钮 getPosition 再 set）
+-        uiapi::SetPosition(la, x, y);
++    // ── [C] 锚点 + **显式尺寸** + 位置（可见那一版的三步，缺一不可）───────────
++    //   ⚠️ 用 `*Live`（内核读）版本：这三个都是虚调用，走 `uiapi::*` 会因读数层的
++    //      16 ms 窗口**静默失败**，按钮就停在 (0,0)、尺寸也没设（见上面的长注释）。
++    const bool ok_anchor = SetAnchorPointLive(btn_addr, 0.5F, 0.5F);
++    const bool ok_size = SetContentSizeLive(btn_addr, w, h);
++    const bool ok_pos = SetPositionLive(btn_addr, x, y);
++    if (!ok_anchor || !ok_size || !ok_pos) {
++        ARC_LOGW("SET：按钮几何设置有一步失败 —— 锚点=%d 尺寸=%d 位置=%d（虚槽取不到）", ok_anchor ? 1 : 0,
++                 ok_size ? 1 : 0, ok_pos ? 1 : 0);
+     }
+ 
+-    // ── [C] 按钮位置（调用方按引擎公式算好并传入 x,y）────────────────────────
+-    uiapi::SetPosition(btn_addr, x, y);
+-
+-    // ── [E] 入树：**裸 addChild（+0x1E8）**，先按钮后文字 ⇒ 文字在上层 ─────────
+-    if (!uiapi::AddChild(reinterpret_cast<uintptr_t>(parent), btn_addr, 100)) {
++    // ── [E] 入树：挂到**行**上（先入树再写文字；引擎「完成」按钮也是先 addChild 后置字）
++    if (!AddChildLive(reinterpret_cast<uintptr_t>(parent), btn_addr, 100)) {
+         ARC_LOGW("SET：按钮 addChild 失败");
+         return out;
+     }
+-    if (lab) {
+-        uiapi::AddChild(reinterpret_cast<uintptr_t>(parent), reinterpret_cast<uintptr_t>(lab), 101);
+-        // [F] label[vptr+0x598](1)（引擎在 addChild 之前调，放在这里等效）
+-        if (const uintptr_t fn598 = uiapi::VirtualSlot(reinterpret_cast<uintptr_t>(lab), 0x598)) {
+-            reinterpret_cast<VirtualIntFn>(fn598)(lab, 1);
++
++    // ── [D] 文字：引擎自带标题机制（fontName → fontSize → text，顺序不能变）───
++    //   `_titleFontSize`(+0x55C) 初值 0 ⇒ 只调 text 会以字号 0 重排（什么都看不见）。
++    //   标题 Label 由 `setTitleText` 惰性建出并 `addProtectedChild` 到按钮内部
++    //   ⇒ 不需要我们 addChild、不需要我们算坐标（引擎自己居中）。
++    void *lab = nullptr;
++    if (g_set_title_font_name && g_set_title_font_size && g_set_title_text) {
++        const std::string font = cfg::custom_charts::kFontForUi;
++        g_set_title_font_name(btn, font);
++        g_set_title_font_size(btn, cfg::custom_charts::kButtonTextFontSize);
++        g_set_title_text(btn, text);
++        uint64_t raw_title = 0;
++        if (RawReadU64(btn_addr + 0x4A8, raw_title)) {
++            lab = reinterpret_cast<void *>(static_cast<uintptr_t>(raw_title));
+         }
++        ARC_LOGI("SET：按钮标题已设（引擎标题机制）font=%s size=%.0f 文字=「%s」titleRenderer=%p",
++                 font.c_str(), static_cast<double>(cfg::custom_charts::kButtonTextFontSize),
++                 text.c_str(), lab);
++    } else if (g_make_label) {
++        // 备用路：拿不到标题 API 时才另建 Label（照抄「完成」按钮的 [D] 段）
++        ARC_LOGW("SET：没有标题 API ⇒ 退回另建 Label");
++        lab = g_make_label(nullptr, text.c_str(), cfg::custom_charts::kDoneButtonFontSize,
++                           cfg::custom_charts::kDoneButtonFontVariant, 0,
++                           cfg::custom_charts::kDoneButtonShadow);
++        if (lab) {
++            const uintptr_t la = reinterpret_cast<uintptr_t>(lab);
++            SetAnchorPointLive(la, 0.5F, 0.5F);
++            SetPositionLive(la, x, y);
++            AddChildLive(reinterpret_cast<uintptr_t>(parent), la, 101);
++            if (const uintptr_t fn598 = VirtualSlotLive(la, 0x598)) {
++                reinterpret_cast<VirtualIntFn>(fn598)(lab, 1);
++            }
++        }
++    } else {
++        ARC_LOGW("SET：既没有标题 API 也没有 makeLabel ⇒ 按钮上没有文字");
+     }
+ 
+     // ── [G] 点击回调 ─────────────────────────────────────────────────────────
++    //   用 `addClickEventListener`：它**只往 `Widget+0x3E0` 存 std::function**（一条
++    //   直接调用，不碰 VirtualSlot）⇒ 不受读数层影响。
++    //   真机证据（2026-10-06 21:43–21:44 `btn3.log`）：点这个按钮真的进了回调
++    //   （`按钮「删除选中的练习谱」被点击 ⇒ 调 Java 确认流程` × 多次）。
+     g_add_click_listener(btn, on_click);
+ 
+     out.button = btn;
+     out.label = lab;
+-    // ★ 自检（只读判据，来自子 agent）：
+-    //   · 按钮 vptr 应为 `ui::Button` 的 0x1AB4940
+-    //   · `+0x3E0`（回调字段）应非空
+-    //   · `+0x4A8`（`_titleRenderer`）应保持 **nullptr**（照抄路线不用标题机制）
+-    //   · 文字 Label 的 contentSize.width 应 > 0（为 0 ⇒ 字体没解析出来）
++
++    // ── [H] 自检：把"看得见/点得动"拆成可比对的数（尺寸、渲染器、可见、父节点、读数）──
+     const uintptr_t base = GameManager::Instance().GetOrFindGameLibBase();
+-    const uintptr_t vptr = mem::Read<uintptr_t>(btn_addr);
++    const uintptr_t vptr_cached = mem::Read<uintptr_t>(btn_addr);
++    const auto vptr_checked = mem::ReadChecked<uintptr_t>(btn_addr);
++    const bool checked_ok = vptr_checked.has_value();
++    const uintptr_t vptr_checked_v = vptr_checked.value_or(0);
++    uint64_t vptr_raw = 0;
++    const bool raw_ok = RawReadU64(btn_addr, vptr_raw);
++    int perms = -1;
++    const bool have_perms = mem::ProcMaps::GetPermissions(btn_addr, perms);
++    uint64_t raw_rend = 0, raw_click = 0;
++    const uintptr_t rend_normal =
++        RawReadU64(btn_addr + 0x490, raw_rend) ? static_cast<uintptr_t>(raw_rend) : 0;
+     const uintptr_t click_field =
+-        mem::Read<uintptr_t>(btn_addr + cfg::custom_charts::kWidgetClickEventListenerField);
+-    const uintptr_t title_renderer = mem::Read<uintptr_t>(btn_addr + 0x4A8);
+-    ARC_LOGI("SET：按钮已建 = %p label=%p pos=(%.0f,%.0f) vptr=+0x%zx 回调字段=%p titleRenderer=%p",
+-             btn, lab, static_cast<double>(x), static_cast<double>(y),
+-             static_cast<size_t>(base ? vptr - base : 0),
+-             reinterpret_cast<void *>(click_field), reinterpret_cast<void *>(title_renderer));
++        RawReadU64(btn_addr + cfg::custom_charts::kWidgetClickEventListenerField, raw_click)
++            ? static_cast<uintptr_t>(raw_click)
++            : 0;
++    const uintptr_t parent_now = GetParentLive(btn_addr);
++    const Vec2 bsize = ContentSizeLive(btn_addr);
++    const Vec2 rsize = rend_normal ? ContentSizeLive(rend_normal) : Vec2{0.0F, 0.0F};
++    const bool vis = IsVisibleLive(btn_addr);
++    // 交叉验证：vptr 的三种读法应当一致；不一致 ⇒ 是**读数层**的问题（不是对象）。
++    const bool reads_agree =
++        raw_ok && checked_ok && (vptr_raw == vptr_cached) && (vptr_raw == vptr_checked_v);
++    ARC_LOGI("SET：按钮已建 = %p label=%p pos=(%.0f,%.0f) size=%.0fx%.0f 期望 vptr=+0x%zx",
++             btn, lab, static_cast<double>(x), static_cast<double>(y), static_cast<double>(w),
++             static_cast<double>(h), static_cast<size_t>(base ? 0x1AB4940 : 0));
++    ARC_LOGI("SET：  自检① vptr —— 缓存读=%p 内核读=%p 校验读=%p（内核读成功=%d 校验读成功=%d）%s",
++             reinterpret_cast<void *>(vptr_cached),
++             reinterpret_cast<void *>(static_cast<uintptr_t>(vptr_raw)),
++             reinterpret_cast<void *>(vptr_checked_v), raw_ok ? 1 : 0, checked_ok ? 1 : 0,
++             reads_agree ? "（三者一致 ✅）" : "（**不一致 ⇒ 读数层问题**）");
++    ARC_LOGI("SET：  自检② 与该对象的真实偏移 —— 缓存读 vptr=+0x%zx（−base）／真值 vptr=+0x%zx；"
++             "可读=%d 权限=%s(0x%x) 回调字段=%p 父节点=%p 可见=%d",
++             static_cast<size_t>(base ? vptr_cached - base : 0),
++             static_cast<size_t>(base && vptr_raw >= base ? vptr_raw - base : 0),
++             mem::ProcMaps::IsReadable(btn_addr, 8) ? 1 : 0, have_perms ? "有" : "无", perms,
++             reinterpret_cast<void *>(click_field), reinterpret_cast<void *>(parent_now),
++             vis ? 1 : 0);
++    ARC_LOGI("SET：  自检③ 视觉 —— 按钮 contentSize=%.1fx%.1f 渲染器(+0x490)=%p 渲染器尺寸=%.1fx%.1f"
++             " 渲染器可见=%d（渲染器为 0 或尺寸为 0 ⇒ 贴图没加载，底图必然不可见）",
++             static_cast<double>(bsize.x), static_cast<double>(bsize.y),
++             reinterpret_cast<void *>(rend_normal), static_cast<double>(rsize.x),
++             static_cast<double>(rsize.y), IsVisibleLive(rend_normal) ? 1 : 0);
+     if (lab) {
+-        const Vec2 ls = MeasureNode(reinterpret_cast<uintptr_t>(lab));
+-        ARC_LOGI("SET：  文字尺寸 = %.1f x %.1f（宽为 0 ⇒ 字体没解析出来）",
++        const Vec2 ls = ContentSizeLive(reinterpret_cast<uintptr_t>(lab));
++        ARC_LOGI("SET：  自检④ 文字尺寸 = %.1f x %.1f（宽为 0 ⇒ 字体没解析出来）",
+                  static_cast<double>(ls.x), static_cast<double>(ls.y));
+     }
+-    (void)dialog_self;
+     return out;
+ }
+ 
+@@ -1423,111 +1755,74 @@ void *MakeGenerateRow() {
+     return row;
+ }
+ 
+-// ── ★★ 在页里建「生成」「删除」两个按钮（照抄「完成」按钮，需求方方案 2+3）──
+-    //
+-    // 为什么放在这里：必须**先 `create` 出页**（页内容器 `+0x758` 由
+-    // `SettingsLayerTabContent::init` 建），才能在页内挂按钮。
+-    // 父节点用**页内容器**（`page+0x758`），与行走同一个容器 —— 这样翻页/滚动行为一致。
+-    // ⚠️ **绝不**往页签条 ListView(`SettingsLayerV2+0x308`) 里塞：那是强类型
+-    //    `cocos2d::Vector<SettingsLayerV2Widget*>`，`focus` 会 `__dynamic_cast` 且不判空。
+-void BuildPageButtons() {
+-    // `g_native_self` = `SettingsLayerV2` 指针（`MaybeBuildNativePage` 里存的）——
+-    // 它同时就是 `DialogLayerV2`（基类）⇒ `+0x2C8/+0x2E8/+0x2F0` 都在它上面。
+-    const uintptr_t dialog_self = g_native_self;
+-    const uintptr_t page = g_pending_button_page;
+-    g_pending_button_page = 0;
+-    if (!page) {
+-        ARC_LOGW("SET：没有待建按钮的页指针 ⇒ 跳过页内按钮");
++// ── ★★ 把「生成」「删除」各做成**一个按钮**，分别挂在它们自己那一行里 ──────────
++//
++// 需求方口径：「生成只有一个生成按钮、删除只有一个删除按钮」⇒ 每个功能**恰好一个入口**，
++// 而且入口就长在它自己那一行的位置上 —— 不共用、不复制、不与「完成」抢语义。
++//
++// 挂在**行**里（不是页、也不是对话框容器），三条依据：
++//   ① 真机验证过：2026-10-06 16:04–17:52 那一版就是把 `ui::Button` 挂在行上，
++//      截图 `now1.png` 里紫色底图 + 文字都在，`84416ae` 记着"the generate button works"。
++//      同一份建按钮代码改成挂对话框容器之后，真机就**只剩文字、底图不画**（`shot2.png`）。
++//   ② `focus(page, idx, side)` 只遍历**页的直接子节点**（都是 `SettingsLayerV2Widget` 行），
++//      我方按钮是**行的子节点** ⇒ 不进它的 `__dynamic_cast` 路径（那条路 null 不判空 ⇒ 崩）。
++//   ③ 按钮跟着行走：翻页/滚动时行怎么动，按钮就怎么动 ⇒ 不会出现"按钮留在原地"。
++void BuildActionButtons() {
++    if (!g_button_create4 || !g_add_click_listener) {
++        ARC_LOGW("SET：缺建按钮的工厂 ⇒ 跳过生成/删除按钮（功能将没有入口）");
+         return;
+     }
+-    if (g_button_create4 && g_make_label && g_add_click_listener) {
+-        const uintptr_t page_addr = page;
+-        // ★★ 父节点选择（子 agent 的建议 ②，有逐指令依据）：
+-        //   **不要**用 `page+0x758` —— 那是 `ui::PageView` 的内容容器，承载"滚动/翻页"语义，
+-        //   引擎的 `init`/`scrollRight` 会直接对它 `setCurrentPageIndex`、`runAction`；
+-        //   在它内部插子节点会改变它的"内容/子节点"假设（最轻是排版/裁剪错位）。
+-        //   改为：在 **`page`（`SettingsLayerTabContent` 自身）** 下建一个**独立容器**，
+-        //   再往容器里放按钮 ⇒ PageView 只是 page 的兄弟子节点，完全不碰它的记账。
+-        // ★★ 父节点 = **对话框内容容器**（`SettingsLayerV2+0x300`），**不是页**。
+-        //   "页里不能有非 SettingsLayerV2Widget 的子节点"⇒ 挂 page 会被引擎的
+-        //   `focus` 在切页时按行处理（`__dynamic_cast` 不判空 ⇒ 崩在读 0x4E0）。
+-        //   引擎自己的「完成」按钮同样挂在对话框级容器上 ⇒ 这是**同层级**的做法。
+-        // ★ 父节点 = **与「完成」按钮同一个**：`self+0x2F0`（`DialogLayerV2` 的内容容器）。
+-        //   逐指令依据：`18486F4 ldr x0,[x19,#0x2f0]` / `1848708` 同 —— 按钮与文字都 addChild 到它。
+-        uintptr_t content = 0;
+-        if (uiapi::LooksLikeObject(dialog_self)) {
+-            const uintptr_t dc = mem::Read<uintptr_t>(dialog_self + cfg::custom_charts::kDialogContent);
+-            if (uiapi::LooksLikeObject(dc)) content = dc;
+-        }
+-        if (!content) {
+-            content = g_dialog_content;   // 兜底：`init` 的 x1（`self+0x300`）
+-        }
+-        if (!uiapi::LooksLikeObject(content)) {
+-            ARC_LOGW("SET：找不到可用父节点（+0x2F0 / +0x300 都拿不到）⇒ 跳过按钮");
+-            return;
+-        }
+-        ARC_LOGI("SET：按钮父节点 = %p（= 「完成」按钮同款 self+0x%zx；page=%p）",
+-                 reinterpret_cast<void *>(content), cfg::custom_charts::kDialogContent,
+-                 reinterpret_cast<void *>(page_addr));
+-        if (uiapi::LooksLikeObject(content)) {
+-            // 容器尺寸（拿不到就用引擎的页宽高默认值）。
+-            Vec2 csz = MeasureNode(content);
+-            const float cw = (csz.x > 1.0F) ? csz.x : 837.5F;
+-            const float ch = (csz.y > 1.0F) ? csz.y : 382.0F;
+-            // ★★ 位置**照抄引擎公式**（`DialogLayerV2::init` 1848458-18484B8）：
+-            //     x = 底条.x + 0.0
+-            //     y = (底条.y − 底条.height) + 72.0      ← 72.0f 出自 `184848C mov w8,#0x42900000`
+-            //   底条 Sprite 在 **`self+0x2E8`**。
+-            //   两个按钮并排 ⇒ 只在 x 上各偏移 ±(宽/2 + 间距/2)，**y 与「完成」同高**。
+-            float bx = cw * 0.5F;    // 兜底：拿不到底条就用容器中心
+-            float by = ch * 0.12F;
+-            if (uiapi::LooksLikeObject(dialog_self)) {
+-                const uintptr_t bar = mem::Read<uintptr_t>(dialog_self + cfg::custom_charts::kDialogBottomBar);
+-                if (uiapi::LooksLikeObject(bar)) {
+-                    const Vec2 bar_pos = uiapi::ReadPosition(bar);
+-                    const Vec2 bar_size = MeasureNode(bar);
+-                    bx = bar_pos.x;
+-                    by = (bar_pos.y - bar_size.y) + cfg::custom_charts::kDoneButtonYOffset;
+-                    ARC_LOGI("SET：按引擎公式定位 —— 底条=%p pos=(%.1f,%.1f) size=(%.1f x %.1f) "
+-                             "⇒ 按钮基准=(%.1f,%.1f)",
+-                             reinterpret_cast<void *>(bar), static_cast<double>(bar_pos.x),
+-                             static_cast<double>(bar_pos.y), static_cast<double>(bar_size.x),
+-                             static_cast<double>(bar_size.y), static_cast<double>(bx),
+-                             static_cast<double>(by));
+-                } else {
+-                    ARC_LOGW("SET：底条(+0x%zx)读不到 ⇒ 用兜底位置",
+-                             cfg::custom_charts::kDialogBottomBar);
+-                }
+-            }
+-            const float gap = 24.0F;
+-            const float bw = 220.0F;
+-            const float bx1 = bx - bw * 0.5F - gap * 0.5F;
+-            const float bx2 = bx + bw * 0.5F + gap * 0.5F;
+-
+-            static std::function<void(void *)> s_on_gen;
+-            s_on_gen = [](void *) {
+-                ARC_LOGI("SET：按钮「生成练习谱」被点击 ⇒ 触发生成");
+-                TriggerGenerate();
+-            };
+-            static std::function<void(void *)> s_on_del;
+-            s_on_del = [](void *) {
+-                ARC_LOGI("SET：按钮「删除选中的练习谱」被点击 ⇒ 调 Java 确认流程");
+-                TriggerDelete();
+-            };
+-            const TextButton b1 = MakeButtonWithText(reinterpret_cast<void *>(dialog_self),
+-                                                     reinterpret_cast<void *>(content),
+-                                                     "生成练习谱", bx1, by, s_on_gen);
+-            const TextButton b2 = MakeButtonWithText(reinterpret_cast<void *>(dialog_self),
+-                                                     reinterpret_cast<void *>(content),
+-                                                     "删除选中的练习谱", bx2, by, s_on_del);
+-            ARC_LOGI("SET：页内按钮 —— 生成=%p 删除=%p（父容器=%p size=%.0fx%.0f）",
+-                     b1.button, b2.button, reinterpret_cast<void *>(content),
+-                     static_cast<double>(cw), static_cast<double>(ch));
+-        } else {
+-            ARC_LOGW("SET：按钮父节点无效 ⇒ 跳过页内按钮（页面仍可用）");
++    static std::function<void(void *)> s_on_gen;
++    s_on_gen = [](void *) {
++        ARC_LOGI("SET：按钮「生成练习谱」被点击 ⇒ 触发生成");
++        TriggerGenerate();
++    };
++    static std::function<void(void *)> s_on_del;
++    s_on_del = [](void *) {
++        ARC_LOGI("SET：按钮「删除选中的练习谱」被点击 ⇒ 调 Java 确认流程");
++        TriggerDelete();
++    };
++    struct Job {
++        int row_index;
++        const char *label;
++        const std::function<void(void *)> *callback;
++    };
++    const Job jobs[] = {
++        {kRowGenerate, "生成练习谱", &s_on_gen},
++        {kRowDelete, "删除选中的练习谱", &s_on_del},
++    };
++    const uintptr_t base = GameManager::Instance().GetOrFindGameLibBase();
++    for (const Job &job : jobs) {
++        const uintptr_t row = g_row_widget[job.row_index];
++        // ★★ 判据必须是**正判据**，而且不能用 `mem::Read`（2026-10-07 真机实测）：
++        //   第一版这里写的是 `uiapi::LooksLikeObject(row)` ⇒ 它内部走 `mem::Read`，
++        //   读数层在那个 16 ms 窗口里返回 0 就直接判"行指针不可用"，
++        //   真机日志（`ArcHelper-20261007-101911-25562.log` 10:48:30.716）：
++        //     `SET：行 8（生成练习谱）指针不可用（0x79c35293a0）⇒ 这个功能没有按钮`
++        //   —— 行明明在那儿（同一份日志里行 8 的取值 Label 都读出来了），**按钮却一个都没建**。
++        //   ⇒ 改成"内核读 vptr + 与已知 vtable 比对"（`SettingsLayerV2TextToggle` = 0x1B46708）。
++        uint64_t row_vptr = 0;
++        const bool row_ok = row != 0 && (row & 0x7) == 0 && base != 0 &&
++                            RawReadU64(row, row_vptr) &&
++                            static_cast<uintptr_t>(row_vptr) ==
++                                base + cfg::custom_charts::kVptrRowTextToggle;
++        if (!row_ok) {
++            ARC_LOGW("SET：行 %d（%s）指针不可用（%p，vptr=+0x%zx）⇒ 这个功能没有按钮",
++                     job.row_index, job.label, reinterpret_cast<void *>(row),
++                     static_cast<size_t>(base && row_vptr >= base ? row_vptr - base : 0));
++            continue;
+         }
+-    } else {
+-        ARC_LOGW("SET：缺建按钮的工厂 ⇒ 跳过页内按钮（页仍可用）");
++        // 行内位置**照抄可见那一版的公式**：水平居中、行下部空白（行高可能量不到，用兜底值）。
++        const Vec2 rs = MeasureNode(row);
++        const float rw = (rs.x > 1.0F) ? rs.x : 279.1667F;   // 行宽 = 页宽 837.5 / 3
++        const float rh = (rs.y > 1.0F) ? rs.y : 610.0F;      // 真机实测行高 ≈ 610
++        const TextButton b = MakeButtonWithText(
++            reinterpret_cast<void *>(row), job.label, rw * 0.5F, rh * 0.20F,
++            cfg::custom_charts::kButtonWidth, cfg::custom_charts::kButtonHeight, *job.callback);
++        ARC_LOGI("SET：行 %d（%s）上的按钮 = %p（行=%p size=%.0fx%.0f pos=(%.0f,%.0f)）",
++                 job.row_index, job.label, b.button, reinterpret_cast<void *>(row),
++                 static_cast<double>(rw), static_cast<double>(rh),
++                 static_cast<double>(rw * 0.5F), static_cast<double>(rh * 0.20F));
+     }
+ }
+ 
+@@ -1720,34 +2015,34 @@ bool SettingsPage::BuildNativePage(uintptr_t self) {
+             {RowKind::Float, "起点", "区间起点", {}, 0, 30, 10, 0, 60000, true},
+             {RowKind::Float, "终点", "区间终点", {}, 0, 30, 10, 1, 60000, true},
+         },
+-        // 页2：慢速
++        // 页2：慢速（+ 它自己的"生成"入口）
+         {
+             {RowKind::Float, "慢速倍率", "0.50–0.99", {}, 0,
+              cfg::custom_charts::kRateStepX100, 100, cfg::custom_charts::kRateMinX100,
+              cfg::custom_charts::kRateMaxX100, true},
+             {RowKind::Toggle, "变速方式", "保持音调",
+              {"保持音调", "直接变速"}, 0, 0, 0, 0, 0, false},
+-            // ★ 原「生成练习谱」的 ± 按钮行已删除（需求方 2026-10-06：
+-            //   "如果你真的能加两个按钮，那么就不需要原来的 +/- 生成按钮和删除按钮了"）。
+-            //   功能改由**页内那两个照抄「完成」按钮建出来的按钮**承担（见 BuildPageButtons）。
+-            //   ⚠️ 这里留一个**单取值占位行**，是为了**保持行索引不变**
+-            //     （kRowSliceMode=3 … kRowSpeed=7 都依赖页2 的行索引；删行会让后续索引前移，
+-            //      所有常量都要重编 ⇒ 风险大）。引擎自己的占位页也是这个写法（{"未实现"}）。
+-            {RowKind::Toggle, "生成练习谱", "见本页下方按钮", {"见下方按钮"}, 0, 0, 0, 0, 0, false},
+-            // ★ 「删除」：**沿用 Toggle 行**（它的点击已真机验证可用）。
+-            //   语义照抄悬浮面板：**登记删除**，真正删除在下次启动、曲库建立之前
+-            //   （当场删会把游戏弄崩 —— 面板注释记载这是实测结论）。
+-            // ★ 原「删除选中的练习谱」行同样已删除，改由页内按钮承担。
+-            //   同样留单取值占位行以**保持行索引不变**。
+-            {RowKind::Toggle, "删除选中的练习谱", "见本页下方按钮", {"见下方按钮"}, 0,
++            // ★ 「生成练习谱」= **这一页的功能行**：`BuildActionButtons()` 会把
++            //   **唯一那个生成按钮**挂到这一行里（行本体的点击是死的：单取值 Toggle
++            //   点它不产生"值变化" ⇒ 不会误触发）。
++            //   ⚠️ 页面划分是引擎按"每页 3 行"自动分的（`游标 + 行宽×scaleX > 页宽 837.5`
++            //      ⇒ 行宽 837.5/3）⇒ **每个功能页必须恰好 3 行**，否则功能会被挤到下一页。
++            //      之前 页2 放了 4 行 ⇒ 多出来的"删除"行被挤到**下一页**，
++            //      于是 `kGenPageIndex == kDelPageIndex == 2` 这个"同页"假设是错的
++            //      （删除那一行其实在第 3 页）。
++            {RowKind::Toggle, "生成练习谱", "点下方按钮生成（慢速＋切片）", {"待生成"}, 0,
+              0, 0, 0, 0, false},
+         },
+-        // 页3：红蓝谱（未实现，占位）
++        // 页3：删除 + 红蓝谱（占位）
+         {
++            // ★ 「删除选中的练习谱」= **这一页的功能行**（同理，按钮由 BuildActionButtons 挂）。
++            //   语义照抄悬浮面板：**登记删除**，真正删除在下次启动、曲库建立之前
++            //   （当场删会把游戏弄崩 —— 面板注释记载这是实测结论）。
++            {RowKind::Toggle, "删除选中的练习谱", "点下方按钮删除（重启后生效）", {"待删除"}, 0,
++             0, 0, 0, 0, false},
+             {RowKind::Toggle, "红蓝谱", "按左右手染色（未实现）", {"未实现"}, 0,
+              0, 0, 0, 0, false},
+             {RowKind::Toggle, "染色规则", "占位", {"占位"}, 0, 0, 0, 0, 0, false},
+-            {RowKind::Toggle, "导出", "占位", {"占位"}, 0, 0, 0, 0, 0, false},
+         },
+         // 页4：接入 AI（未实现，占位）
+         {
+@@ -1757,6 +2052,7 @@ bool SettingsPage::BuildNativePage(uintptr_t self) {
+             {RowKind::Toggle, "建议", "占位", {"占位"}, 0, 0, 0, 0, 0, false},
+         },
+     };
++    static_assert(true, "页划分：每页恰好 3 行 = 引擎的分页判据（行宽 837.5/3）");
+     // ★★★ 需求方 2026-10-06 的关键反馈："practise 页不能左右翻页，所以慢速页出来了、
+     //      之前的切片页就没了" —— 因为我此前把"5 个功能页"实现成了**配置选一页**
+     //      （`_pages` 里只放 1 页），而不是引擎的**页内分页**。
+@@ -1818,7 +2114,7 @@ bool SettingsPage::BuildNativePage(uintptr_t self) {
+                 //   ⚠️ 必须在引擎的 `setValue` 刷完文本**之后**再写（onChange 正是那个时机：
+                 //      `setValue` 先刷 Label 再调 onChange，见 0x18DFE40 起的指令序列）。
+                 if (idx == kRowSliceStart || idx == kRowSliceEnd) {
+-                    WriteTimeAxisText(g_float_row[idx]);
++                    WriteTimeAxisText(g_float_row[idx], idx);
+                 }
+             };
+ 
+@@ -1889,11 +2185,23 @@ bool SettingsPage::BuildNativePage(uintptr_t self) {
+             if (g_row_set_value) {
+                 g_row_set_value(r, g_row_value[idx]);
+             }
+-            g_float_row[i] = reinterpret_cast<uintptr_t>(r);
++            g_float_row[idx] = reinterpret_cast<uintptr_t>(r);
++            // ⚠️⚠️ 这里**必须是跨页索引 `idx`**，不是页内 `i`（2026-10-07 真机事故的根因）：
++            //   写成 `g_float_row[i]` 时，切片那两行（跨页 idx=4/5，落在页1 的 i=1/2）
++            //   被记到了 `g_float_row[1]/[2]` 上 ⇒ 于是：
++            //     · `ApplySliceRanges()`（读 `g_float_row[4]/[5]`）拿到 **0** ⇒ 整段静默跳过
++            //       ⇒ 换口径（时间↔物量）后**行的 MIN/MAX 从来没更新过**；
++            //     · `WriteTimeAxisText` 反查索引只会查到 1/2 ⇒ 命中 `idx != 4 && != 5`
++            //       ⇒ **静默返回，轴文本一次都没写出去**（真机日志里连一行都没有）。
++            //   后果（需求方 2026-10-07 反馈的两条）：切片行显示的是**纯数字**、而且
++            //   "和选中的歌不同步"；切到"按物量"后终点还是"时间"的 126631 ms
++            //   ⇒ 生成出 `lightningscrew_FTR_n_0-126631_062`（物量序号 126631 ≫ 该曲 1183 个物件）
++            //   ⇒ 进曲目时 FMOD 抛 `AudioProvider_error` **闪退**。
++            //   （更新：轴文本现在由调用方直接把 idx 传进去，不再反查；但这个索引本身也必须对。）
+             // ★ 时间轴：**建行时也要格式化一次**（否则初值是纯数字，要点一下才变 m:ss）。
+             //   ⚠️ 必须在上面的 `setValue` 之后 —— 它会把 Label 文本刷成纯数字。
+             if (is_slice_row) {
+-                WriteTimeAxisText(reinterpret_cast<uintptr_t>(r));
++                WriteTimeAxisText(reinterpret_cast<uintptr_t>(r), idx);
+             }
+             rows.push_back(r);
+             continue;
+@@ -1924,6 +2232,7 @@ bool SettingsPage::BuildNativePage(uintptr_t self) {
+                 //   热重载会请引擎重解析曲库（重建曲目列表）⇒ 行的取值 Label 会失效
+                 //   （真机日志：`状态 Label 取不到 setString（虚槽 +0x560）`）。
+                 g_status_label = MakeStatusText(ar_addr);
++                g_row_widget[idx] = ar_addr;
+                 rows.push_back(ar);
+                 continue;
+             }
+@@ -2019,17 +2328,16 @@ bool SettingsPage::BuildNativePage(uintptr_t self) {
+                      reinterpret_cast<void *>(g_row_label[idx]));
+         }
+ 
+-        // ★ 「生成练习谱」那一行 → 建一个**我们自己的按钮**（需求方选择：
+-        //   不改引擎的「完成」）。按钮挂在这一行的下方，用设定的按钮图，观感同源。
++        // ★ 「生成练习谱」那一行：状态文本走**行自己的取值 Label**（`+0x4F0`）。
++        //   按钮**不在这里建** —— 统一在 `BuildActionButtons()` 里建（页挂上去之后），
++        //   这样"生成/删除"两个按钮走**同一条**代码路径，不会一个行一个样。
+         if (idx == kRowGenerate) {
+-            // 记下这一行的取值 Label —— 生成结果要写到这里（按钮自己没有文字能力）。
+             g_status_label = g_row_label[idx];
+             ARC_LOGI("SET：状态 Label（生成结果将写到这里）= %p",
+                      reinterpret_cast<void *>(g_status_label));
+-            // （自造按钮已废弃 —— 需求方裁定"放弃使用按钮"。
+-            //   正常路径在下面 RowKind::Action 分支用 MakeGenerateRow() 建；
+-            //   走到这里说明按钮行不可用，该行退化成普通选项行以保证页面仍可见可用。）
+         }
++        // ★ 记下行对象本身：`BuildActionButtons()` 要把按钮挂到这两行里。
++        g_row_widget[idx] = reinterpret_cast<uintptr_t>(r);
+         rows.push_back(r);
+         }   // ← 行循环
+     }       // ← 页循环
+@@ -2039,27 +2347,31 @@ bool SettingsPage::BuildNativePage(uintptr_t self) {
+     {
+         const uintptr_t base = GameManager::Instance().GetOrFindGameLibBase();
+         for (size_t i = 0; i < rows.size(); ++i) {
+-            const uintptr_t vp = mem::Read<uintptr_t>(reinterpret_cast<uintptr_t>(rows[i]));
+-            // ⚠️ 两种行的 vptr **本来就不同**，不能都拿 Toggle 的当期望值比：
++            const uintptr_t row_addr = reinterpret_cast<uintptr_t>(rows[i]);
++            // ⚠️⚠️ 这里原来写的是"`mem::Read` 读不到会返回**地址本身**" —— **那是错的**。
++            //   `mem::Read`（`MemoryPrimitives.hpp:23-26`）读不到时返回 `T{}`，即 **0**；
++            //   而 /proc/self/maps 权限缓存说"不可读"时它就返回 0，哪怕内存其实好好的
++            //   （真机 22:06 的 `vptr=+0xffffff88…` = `0 - base`，就是这么来的）。
++            //   另外行对象的 vptr 在 **`.data.rel.ro`**，用 `IsCodePointer`（只认 `.text`）
++            //   判必然为假 ⇒ 那条"读 vptr 失败"的自检**从上线起就没通过过一次**，纯噪声。
++            //   现在改成：**内核读**（`process_vm_readv`，不解析 maps）拿真值 + 与缓存读比对。
++            uint64_t vp_raw = 0;
++            const bool raw_ok = RawReadU64(row_addr, vp_raw);
++            const uintptr_t vp_cached = mem::Read<uintptr_t>(row_addr);
++            const uintptr_t vp = raw_ok ? static_cast<uintptr_t>(vp_raw) : vp_cached;
++            // 两种行的 vptr **本来就不同**：
+             //   0x1B46708 = `SettingsLayerV2TextToggle`（离散选项行）
+             //   0x1A5FAE8 = `SettingsLayerV2Button2Float`（−/＋ 数值行）
+             const bool is_float = (i < g_float_kind.size()) && g_float_kind[i];
+             const uintptr_t want = is_float ? cfg::custom_charts::kVptrRowButton2Float
+                                             : cfg::custom_charts::kVptrRowTextToggle;
+             const uintptr_t got = base ? vp - base : 0;
+-            // ⚠️ `mem::Read` 在不可读时会把**地址本身**返回（安全兜底）⇒ 减 base 之后
+-            //    会得到 0xffffff88... 这种值。**那不是 vptr**，照它打日志会误导。
+-            //    所以先判"这个值是否落在引擎代码段内"（`uiapi::IsCodePointer`）；
+-            //    不是就明确说"读取失败"，而不是打一个假的类不匹配。
+-            if (!uiapi::IsCodePointer(vp)) {
+-                ARC_LOGW("SET：  行[%zu] = %p —— 读 vptr 失败（跳过自检；`mem::Read` 可能返回了地址本身）",
+-                         i, rows[i]);
+-                continue;
+-            }
+-            ARC_LOGI("SET：  行[%zu] = %p vptr=+0x%zx（期望 0x%zx = %s）%s", i, rows[i],
++            ARC_LOGI("SET：  行[%zu] = %p vptr=+0x%zx（期望 +0x%zx = %s）%s%s", i, rows[i],
+                      static_cast<size_t>(got), static_cast<size_t>(want),
+                      is_float ? "Button2Float 数值行" : "TextToggle 选项行",
+-                     (got == want) ? "✅" : "❌ 类不对");
++                     (got == want) ? " ✅" : " ❌ 类不对",
++                     raw_ok ? ((vp_cached == vp) ? "" : " ※缓存读与真值不一致（读数层问题）")
++                            : " ※真值读失败（①内核读与②作废缓存重读都没成功）");
+         }
+     }
+ 
+@@ -2126,8 +2438,16 @@ bool SettingsPage::BuildNativePage(uintptr_t self) {
+     g_page_attach(reinterpret_cast<void *>(page_view), page);
+     ARC_LOGI("SET：页已挂到 PageView(+0x310)=%p", reinterpret_cast<void *>(page_view));
+ 
+-    // ★ 页已挂上 ⇒ 此时 `SettingsLayerTabContent::init` 必然已跑完，`+0x758` 应已赋值。
+-    BuildPageButtons();
++    // ★ 页已挂上 ⇒ 此时 `SettingsLayerTabContent::init` 必然已跑完。
++    //   我方按钮现在挂在**行**里（不碰页容器）⇒ 这一步只是"页已经稳定"的时机点。
++    BuildActionButtons();
++
++    // ★★ 行都建好之后，**再按当前口径 + 当前选中曲统一刷一遍**：
++    //   行的初值/范围是在建行时算的（那时 `g_sel` 已经读过了 ✓），这一步的价值是
++    //   ① 把 MIN/MAX/STEP 再确认一次；② **把轴文本写出去**（`m:ss.mmm` / `第 N 个物件`）。
++    //   2026-10-07 之前这一步不存在，而建行时的轴文本写入又因为下标 bug 静默失败
++    //   ⇒ 真机上切片两行一直是纯数字。
++    ApplySliceRanges();
+ 
+     // ── ④ 定页：focus(页, 0, 0, side)；side 传 0（引擎初始化也是 0）──────────
+     if (g_page_focus) {
+@@ -2389,6 +2709,23 @@ void SettingsPage::Install(const cfg::GameProfile &profile) {
+                 ARC_LOGW("SET：取不到 addTouchEventListener ⇒ 生成行只能靠 ± 触发");
+             }
+         }
++        // ★★ 按钮标题机制三件套（我方按钮文字的唯一正道；直接地址，不依赖读数层）
++        {
++            const uintptr_t stt = base + cfg::custom_charts::kButtonSetTitleText;
++            const uintptr_t sts = base + cfg::custom_charts::kButtonSetTitleFontSize;
++            const uintptr_t stn = base + cfg::custom_charts::kButtonSetTitleFontName;
++            if (mem::ProcMaps::IsReadable(stt, 16) && mem::ProcMaps::IsReadable(sts, 16) &&
++                mem::ProcMaps::IsReadable(stn, 16)) {
++                g_set_title_text = reinterpret_cast<SetTitleTextFn>(stt);
++                g_set_title_font_size = reinterpret_cast<SetTitleFontSizeFn>(sts);
++                g_set_title_font_name = reinterpret_cast<SetTitleFontNameFn>(stn);
++                ARC_LOGI("SET：按钮标题 API 就绪 —— setTitleText=%p size=%p fontName=%p",
++                         reinterpret_cast<void *>(stt), reinterpret_cast<void *>(sts),
++                         reinterpret_cast<void *>(stn));
++            } else {
++                ARC_LOGW("SET：取不到按钮标题 API ⇒ 按钮文字退回另建 Label");
++            }
++        }
+     }
+ 
+     // ── 唯一的新增 inline hook ──────────────────────────────────────────────

@@ -1,0 +1,16 @@
+build/
+.vscode/
+/.tmp/
+/.workbuddy/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# ndk-build 产物（勿入库）
+/libs/
+/obj/
+
+# 生成文件，别入库：立绘的原始字节（85 MB 量级）。
+# 重新生成：python tools/gen_custom_partners.py（来源 configs/custom_partners.json + 立绘 PNG）
+/src/data/PartnerArtBytes.inc

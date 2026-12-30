@@ -1,0 +1,81 @@
+{
+  "Autoplay": {
+    "enabled": false,
+    "long_end_lag_ms": 0,
+    "long_start_lead_ms": 0
+  },
+  "PracticeUi": {
+    "_comment": "Java 悬浮练习按钮。功能已搬进设定对话框的 Practice 页签，故默认隐藏；置 true 可恢复悬浮按钮。此段由 Java 侧只读（PracticeUi.isFloatingButtonEnabled），native 不写它。",
+    "show_floating_button": false
+  },
+  "B3Dialog": {
+    "enabled": true,
+    "insert_node": false,
+    "dump_tree": false,
+    "hook_pause_layer_init": false,
+    "hook_scene_frame": false,
+    "hook_top_bar_init": false,
+    "probe_in_existing_hook": false,
+    "top_bar_log_only": true
+  },
+  "SettingsPage": {
+    "enabled": true,
+    "log_only": false,
+    "dump_tree": false,
+    "native_page": true,
+    "create_tab": true,
+    "tab_label": "Practice",
+    "page_title": "练习设置",
+    "font_name": "Fonts/NotoSansCJKsc-Regular.otf",
+    "title_font_size": 30.0,
+    "body_font_size": 24.0,
+    "row_height": 56.0,
+    "content_width": 900.0
+  },
+  "CustomCharts": {
+    "enabled": true,
+    "hide_source_pack": true,
+    "defaults": {
+      "artist": "Unknown",
+      "background": "base_conflict",
+      "bpm": 120,
+      "chart_difficulty": 2,
+      "designer": "Unknown",
+      "preview_duration_ms": 30000,
+      "preview_start_ms": 0,
+      "rating": 0,
+      "side": 1
+    },
+    "overrides": {},
+    "fallback_song_id": "chart",
+    "rating_plus_minimum_rating": 7,
+    "rating_plus_threshold": 0.69999
+  },
+  "Logging": {
+    "file": {
+      "enabled": true,
+      "max_length": 0
+    },
+    "level": "Info",
+    "logcat": {
+      "enabled": true,
+      "max_length": 1024
+    }
+  },
+  "NetworkBlock": {
+    "block_all_non_get": false,
+    "block_all_requests": false,
+    "blocked_log_limit": 50,
+    "enabled": true
+  },
+  "NetworkLogger": {
+    "enabled": false
+  },
+  "RuntimeSpeed": {
+    "enabled": false,
+    "initial_speed": 1.0
+  },
+  "SslPinningBypass": {
+    "enabled": false
+  }
+}

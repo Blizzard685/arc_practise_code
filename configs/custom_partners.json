@@ -1,0 +1,319 @@
+{
+  "_comment": "新增角色清单（工具链的唯一可编辑来源）。生成器 tools/gen_custom_partners.py 把它编译成 vendor/ArcHelperModule/src/data/CustomPartnerRoster.inc 与 PartnerArtBytes.inc；日常不要手改生成物，也不要用编辑器改这张表之外的地方 —— 加一个角色请用 python tools/add_character.py（口径与校验见 evidence/round25/新增角色工具链.md）。",
+  "roster_asset": "assets/char/characters.json",
+  "reference_apk": "D:/arc-work/ui/arc_v2base_a8e056e8.apk",
+  "characters": [
+    {
+      "id": 98,
+      "name": "deepseek_flash",
+      "display_names": [
+        "大肥鱼",
+        "ディープシーク フラッシュ",
+        "딥시크 플래시"
+      ],
+      "display_name_en": "DeepSeek flash",
+      "art": {
+        "mp": "evidence/round23/char98/98_mp.png",
+        "icon": "evidence/round23/char98/98_icon.png",
+        "big": "evidence/round23/char98/98_big.png"
+      },
+      "art_style": "chibi",
+      "stats": {
+        "base": [
+          55,
+          35,
+          35
+        ],
+        "max": [
+          78,
+          61,
+          61
+        ]
+      },
+      "char_type": 0,
+      "base_character": true,
+      "skill": {
+        "id": "",
+        "unlock_level": 0,
+        "description": "技能=auto play。2026-10-26 静态拆完技能工厂 0x908268：它认的字面量共 124 个，里面没有任何 autoplay 写法；填一个不认的串走 0x90abd8 静默返回 null（屏上那个「-」就是这个）⇒ 7.0.1f 引擎侧不存在『自动播放』这个能力，id 只能留空，不能拿别的 key 顶（顶了会真的改游玩行为）。行为由我们实现：PartnerGate 观测到选中 98 就打开 Autoplay；卡面文案走显示钩子。（#137 补 `skill.text`：这一格的行为是我们自己实现的，引擎那 99 把键里没有对应串 ⇒ 文案由 `PartnerGate` 的描述界面钩子在引擎写完之后覆盖，句子只说已经真落地的效果。）",
+        "candidate_ids": [],
+        "text": "自动播放 - 游玩时由搭档代为击打音符",
+        "text_en": "AUTO PLAY - Notes are hit automatically while playing"
+      },
+      "version_from": "0.0.0",
+      "abilities": [
+        "autoplay"
+      ],
+      "notes": "25w 补的标记：#136 之后角色门先查名册标记，只有**整份名册一条 autoplay 都没标**时才回落到配置里那颗单 id 的 `partners.gate.target_id`。102 标了 autoplay ⇒ 回落路径从这一版起整个失效 ⇒ 98 必须自己标，否则 25v 真机验收过的「选中 98 就自动打」会静默失效（需求方一格配置都不用碰）。行为与 25t/25v 完全一致：同一颗 Autoplay::BringUp/TearDown，只是路由从『配置里的 target_id』换成『名册标记』，日志尾巴会写明走的哪条。三围 55/35/35 → 78/61/61、立绘 chibi 档（_mp 脚底 766）不动。"
+    },
+    {
+      "id": 100,
+      "name": "seed",
+      "display_names": [
+        "豆包"
+      ],
+      "display_name_en": "Seed",
+      "art": {
+        "mp": "evidence\\round27\\char100\\100_mp.png",
+        "icon": "evidence\\round27\\char100\\100_icon.png",
+        "big": "evidence\\round27\\char100\\100_big.png"
+      },
+      "art_style": "full",
+      "stats": {
+        "base": [
+          60,
+          47.5,
+          25
+        ],
+        "max": [
+          90,
+          70,
+          47.5
+        ]
+      },
+      "char_type": 0,
+      "base_character": true,
+      "skill": {
+        "id": "frags_kou",
+        "unlock_level": 0,
+        "description": "档案原文「和角色【红】完全一致」。红 = 官方 id 2 `kou`，技能名 `frags_kou`（卡面文案「以歌曲结算成绩为基准值获得最高 +%@% 的残片奖励」）⇒ 字面命中工厂 0x908268 那 124 条串，行为全部由引擎实现，我们一格代码都不加。「完全一致」按字面办到底：三围照抄 id 2 的原值 60/47.5/25 → 90/70/47.5。但要说清一件事——那个 +%@% 的数**不是**从三围里来的：`frags_kou` 那条臂 0x909400 把 w1=9000000/w2=10000000/w3=10/w4=20 当立即数喂给工厂，而 id 2 名册里是 base_frag=60/max_frag=90，一个都对不上（取证见 evidence/round23/报告.md 第 7 问）。所以三围只管卡面上那三格数字，抄过来是为了「卡和红一模一样」，残片百分比本来就一样。",
+        "text": "残片 - 以歌曲结算成绩为基准值获得残片奖励",
+        "text_en": "FRAGMENTS - Gain bonus fragments based on song score"
+      },
+      "version_from": "0.0.0",
+      "notes": "立绘按 98 已验收的几何出图：_mp 脚底 766、_big 脚底 1751／高 1697（full 档），真机等效放大 1.58 倍（闸门 2.0 以内 ⇒ 不发虚）。退路：机上配置 `CustomPartners.disabled_ids` 填 100 就单独停这一号（重启进程生效，不用重打包），或整体关 `allow_id_gate`/`allow_force_construct`。"
+    },
+    {
+      "id": 101,
+      "name": "gpt",
+      "display_names": [
+        "GPT"
+      ],
+      "display_name_en": "GPT",
+      "art": {
+        "mp": "evidence\\round27\\char101_hd\\101_mp.png",
+        "icon": "evidence\\round27\\char101_hd\\101_icon.png",
+        "big": "evidence\\round27\\char101_hd\\101_big.png"
+      },
+      "art_style": "full",
+      "stats": {
+        "base": [
+          55,
+          35,
+          35
+        ],
+        "max": [
+          78,
+          61,
+          61
+        ]
+      },
+      "char_type": 0,
+      "base_character": true,
+      "skill": {
+        "id": "gauge_hard",
+        "unlock_level": 0,
+        "description": "档案原文「使用角色【grievous lady】的困难收集条，并且对于far的键，回忆率增长大幅降低（见角色【xiaomi】）」。前半 = 官方 id 7 `tairitsu_grievous_lady`（同一条也在 id 36 用）的 `gauge_hard`「困难 - 回忆率归零后直接判定为乐曲失败」⇒ 这一版填的是它。后半 = 官方 id 23 `saya`（咲弥）的 `gauge_saya`「击中音符后回忆率的变化增加／但判定为模糊（Far）时不会获取任何回忆率」。⚠ 这两条**不能同时挂**：技能工厂比的是整串（`0x908268` 那条 14 KB 精确串比较链），复合语法（`a|b`）自己就是一把键、不是先拆原子词再查，官方用过的复合串只有 8 条，里面没有 `gauge_hard|gauge_saya` ⇒ 填上去走 0x90abd8 返回 null，卡面显示「-」、连前半那半条也一起丢。所以要么取困难收集条、要么取 far 不涨、要么由我们自研第三条。**2026-10-29 他拍板：走自研**（他的一贯口径：不调那两位的角色函数，只解析其实现机制、在我们的 CustomAbility 里重写；与 104 同一条接管通道）。**r46 改道（他 2026-12-05 点头）**：不再全自研 —— 补挂官方 `gauge_hard` 能力对象（`CustomPartners::AttachEngineAbilities`，`0x9082ec` 那条比较命中 `0x565fd4` 的 `gauge_hard` ⇒ `0x908560` 那条臂造基类 `CharacterAbility` + `0x188d7cc strb w22,[x21,#0xc]`），我们自己只补官方**没有**的那一笔：FAR 那一键回 `-amount`（官方困难条不砍 FAR）。r45「掉血有延迟」的根因是 `bar+0x88` 那一字节为 0 ⇒ LOST 那一臂（`0xba83b0`）跳过 `0x1667504` 整段，掉键反而**回**血；r46 在装配钩子里把 `w5` 置 1，引擎自己写 `bar+0x88 = 1`（`0x9705a8 and w10,w5,#1` / `0x9705c0 strb w10,[x0,#0x88]`）。r45「血条不是红色」的根因是贴图在 `HPBar::init`（`0x17f94d8`）里按 `w1` 挑、我们那一格落在默认分支；r46 加了第二个钩子把它置成 2（`img/hp_bar_hard.png`）。落点 `abilities: [\"custom_gauge_hard\"]`，两颗效果一起落：① 「归零即判负」= 按困难形状接管血条（`w2` 塞 kind 2，与官方困难条工厂那颗基类对象的 kind 逐位同形：`0x908560..0x90858c` 只做 `new 0xa0` + `0x188d7cc strb w22,[x21,#0xc]`，kind 2 是基类 getter `0x19de9b8`（+0xd→1 / +0xc→2 / +0xe→5）推出来的）+ 会话那一格 `host+0x144` 同样换 2（2 在死亡判定的掩码 `0xbc4` 里）⇒ 引擎自己那条比较（`0x198c728` cur 对 `bar+0x40`）就在跑。阈值那一格全库只有官方 kind-9 那条臂写（`0x1453b74`），困难条从工厂拿到的是全零 ⇒ 恒 0.0 = 掉光才输，**我们一格都不写**，判负不用我们实现。② 「FAR 不回血」= 我们塞的能力对象在 `+0x88` 那一格收到 FAR 时返回 `-amount`，引擎紧接着 `0xba8460 fadd s8,s8,s0` 把它原样加回去 ⇒ 净增 0；形状抄引擎自己那条 kind-12 臂（`0xba840c cmp w8,#0xc` / `0xba8418 movi d8,#0`）。FAR 的编号由上游定死：`0x9d5560..0x9d5570` 按同一个数分派三个计数器（`+0x20` 只 ==0 加、`+0x24` 在 0 或 1 加、`+0x28` 只 ==2 加）= PURE / PURE+FAR 合计算命中 / LOST 单独计 ⇒ 0=PURE、1=FAR、2=LOST，紧接着 `0x9d55c0 bl 0xba83b0` 原样递进 `w2`。困难变体**一律不跑**池子、下限、止血、掉键加速（那四样只属于 104 的融合形状）：kind 2 的当前值是引擎按键累加的，抬了下限就把「归零才输」变成「到下限就输」。`skill.id` 仍留 `gauge_hard` = 退路：万一接管没成立，官方困难条自己还在跑，卡面文字也是真的。两颗退路旋钮：`hard_gauge_takeover=false` ⇒ 困难角色整个交回引擎；`far_heal_cut`（0..1）= FAR 回血砍掉的比例，0 = 不砍（回到纯官方困难条），上限钉 1.0 是因为超过 1.0 在 `0xba8480 fmul` 之后会落进扣量那一侧（`0x1453a44` 起 `fadd s2,s2,s0` / `fsub s2,s2,s1`）⇒ 从「不回血」变成「额外掉血」。⚠ 状态：代码已进树、静态钉绿，**真机读数还没回来**（与 104 一起验）。（#137 补 `skill.text`：这一格的行为是我们自己实现的，引擎那 99 把键里没有对应串 ⇒ 文案由 `PartnerGate` 的描述界面钩子在引擎写完之后覆盖，句子只说已经真落地的效果。）",
+        "text": "困难 - 回忆率归零后直接判定为乐曲失败，且模糊（FAR）判定不获得回忆率",
+        "text_en": "HARD - Track Lost when Recollection Rate reaches 0%, no Recollection Rate gain on FAR"
+      },
+      "version_from": "0.0.0",
+      "notes": "立绘：_mp 脚底 766、_big 脚底 1751／高 1697（full 档）。**25w 就地换高清源**：档案里那张源人物高只有 1260 px ⇒ 真机等效放大 2.25 倍、超 2.0 闸门（会发虚），已按 98 在 25t 用过的同一条路做 AI 高清重绘（同一个人、只提分辨率，`evidence/round27/char101_hd/101_source_hd.png`，源人物高 1260→1762 px）⇒ 真机等效 1.61 倍（闸门内）。退路：标清那套三张仍在 `evidence/round27/char101/`，把 art 三个键改回去重跑生成器即可。candidate_ids 记 `gauge_saya`（档案后半句的那一条，与 `gauge_hard` 二选一，见工具链 §12.5 第 2 行）；**2026-10-29 这一处二选一作废**：两半都由 `custom_gauge_hard` 在我们这一头实现，`skill.id` 只留 `gauge_hard` 当退路。单独停这一号：`disabled_ids` 填 101。只停自研困难条、回到官方 `gauge_hard`：配置 `ability.hard_gauge_takeover=false` 重启进程。只停 FAR 那一半：`ability.far_heal_cut=0`。",
+      "abilities": [
+        "custom_gauge_hard"
+      ]
+    },
+    {
+      "id": 102,
+      "name": "deepseek_pro",
+      "display_names": [
+        "大！肥鱼"
+      ],
+      "display_name_en": "DeepSeekPro",
+      "art": {
+        "mp": "evidence\\round27\\char102\\102_mp.png",
+        "icon": "evidence\\round27\\char102\\102_icon.png",
+        "big": "evidence\\round27\\char102\\102_big.png"
+      },
+      "art_style": "full",
+      "stats": {
+        "base": [
+          55,
+          35,
+          35
+        ],
+        "max": [
+          78,
+          61,
+          61
+        ]
+      },
+      "char_type": 0,
+      "base_character": true,
+      "skill": {
+        "id": "",
+        "unlock_level": 0,
+        "description": "档案原文「和flash完全一致」。flash = 我们自己建的 id 98（大肥鱼 / DeepSeek flash），它的自动播放**不是引擎的技能**：工厂那 124 个字面量里没有 auto play 这条串（#108），行为由我们在角色门里实现、且 25r/25s/25t 三轮真机验收过（选中即自动打、换角色把补丁与钩子撤干净）。⇒ 这一号在 manifest 里标 `abilities: [\"autoplay\"]`：选中 102 时角色门同样打开自动播放，不必再改机上配置里那颗单 id 的 `partners.gate.target_id`（#136）。三围照 98（55/35/35 → 78/61/61）。skill_id 留空 = 与 98 同形状（官方 11 条也是这个形状），代价是卡面「技能」那一格显示「-」：文案链 0x13e0c04 比的是官方那 99 条串，我们这条文案链没做钩子，自研能力拿不到官方文案。（#137 补 `skill.text`：这一格的行为是我们自己实现的，引擎那 99 把键里没有对应串 ⇒ 文案由 `PartnerGate` 的描述界面钩子在引擎写完之后覆盖，句子只说已经真落地的效果。）",
+        "text": "自动播放 - 游玩时由搭档代为击打音符",
+        "text_en": "AUTO PLAY - Notes are hit automatically while playing"
+      },
+      "version_from": "0.0.0",
+      "notes": "立绘：_mp 脚底 766、_big 脚底 1751／高 1697（full 档），真机等效放大 1.50 倍（闸门内）。自动播放的开关口径：名册标记优先，名册一条没标才回落到配置里的 `target_id`（旧行为），日志那行尾巴会写明走的是哪条路（『角色门：选中 …（名册标记）』）。单独停这一号：`disabled_ids` 填 102。",
+      "abilities": [
+        "autoplay"
+      ]
+    },
+    {
+      "id": 103,
+      "name": "glm",
+      "display_names": [
+        "智谱"
+      ],
+      "display_name_en": "GLM",
+      "art": {
+        "mp": "evidence\\round27\\char103\\103_mp.png",
+        "icon": "evidence\\round27\\char103\\103_icon.png",
+        "big": "evidence\\round27\\char103\\103_big.png"
+      },
+      "art_style": "full",
+      "stats": {
+        "base": [
+          55,
+          35,
+          35
+        ],
+        "max": [
+          78,
+          61,
+          61
+        ]
+      },
+      "char_type": 0,
+      "base_character": true,
+      "skill": {
+        "id": "",
+        "unlock_level": 0,
+        "description": "档案原文「改变场景（见角色【光&&对立】技能机制）」。光 & 对立那两位官方角色是 id 5 `hikari_tairitsu_reunion` 的 `skill_reunion`「纷争 - 逆转光芒与纷争的规则」与 id 92 `hikari_tairitsu_debut` 的 `skill_hikari_tairitsu_debut`「每日首次游玩 Next Stage 曲目时角色所有能力数值+20」——两把都不是「换场景」。引擎侧和画面沾边的键一共只有 6 条 `visual_*`（`visual_hide_far`/`visual_hide_hp`/`visual_ink`/`visual_scoregauge`/`visual_ghost_skynotes`/`visual_tomato_pack_tonesphere`），改的都是音符与 HUD 的画法，没有一条换背景或场景；`skill_fatalis` 那条是「牺牲体力让世界模式过载」，也不是换场景。⇒ 这一版 skill_id 留空（挂一把名字对不上的键 = 真的改游玩行为，那是比「没效果」更糟的结果）。2026-10-28 他说清了：**「改变场景」= 光侧场景变对立侧、对立侧变光侧**（官方那两侧的名字是 光芒之侧/纷争之侧，取证见 `evidence/round27/七只角色落地.md` §5 的 103 那行）。这一条从「等他说清」变成「可实现的自研」：走资产层把 `assets/img/bg/1080/base_light.jpg` 与 `base_conflict.jpg` 成对调包，在 `AssetVirtualizer` 的资产打开钩子里按**当前选中角色**给不给这个技能来放行 ⇒ 别人选角色时画面不受影响。**覆盖面按 2026-10-29 重算（原来那句「世界模式那 88 张同一做法」是否证，已更正）**：`assets/img/world/` 一共 88 条，但 `world/1080/` 只有 25 条，且都是编号图（`0..9.jpg`、`1001/2001..2003.jpg`）、活动装饰（`act1/act2_flower*/shards*.png`）与 `world.jpg`/`world2.jpg` —— **没有一条带 light/conflict**，所以世界模式地图根本不存在「光侧/对立侧」成对素材可调。真正的成对素材在 `assets/img/bg/1080/` 里，但**不是一条正则能扫出来的**：带侧名的 jpg 共 **78 张** = **36 组两边齐全**（拼法有两种：`alice_light.jpg`/`alice_conflict.jpg`，也有连字符的 `lanota-light.jpg`、`nijuusei-conflict-b.jpg`）+ `macula` 那一组 **4 张**（`macula_light_a/b.jpg` 与 `macula_conflict_a/b.jpg` ⇒ 得按 a、b 两条腿分别配）+ 2 组只有单边（`chunithmthird_conflict.jpg`、`zettai_light.jpg` ⇒ 没有对手可换）。`base_light.jpg`/`base_conflict.jpg` 就在其中 ⇒ 只换这一对只影响用默认背景的曲目，**那 36 组自带背景的曲（`alice`、`anima`、`byd`、`byd_2`、`chunithmnew`、`cytus`、`djmax`、`dynamix`、`eden`、`maimai`、`ongeki`、`touhou`、`undertale`、`wacca`…）画面不会变**。要做全就得落一张**显式对照表**：命中光侧 ⇒ 交给引擎的是对立侧那张的字节，反之亦然（同尺寸同格式，`getLength` 不用动）。⚠ 两个附带项：① 同一场景还各有一张 `<名>_light|conflict_clear.png`（少粒子层，`bg/1080/` 下共 60 张）⇒ 只换 jpg 会出现「背景是对立侧、飘的粒子还是光侧」这种半半搭；② `bg/` 根下那 19 条里另有 12 张带侧名，后缀是 `_wall`/`_diamond`/`_line`/`_clear`（`macula_light_wall.png`、`touhou_light_wall.png`、`single_line_conflict.png` 等），`assets/img/` 下还有 3 张只有光侧的（`bg_light.jpg`、`bg_byd_light.jpg`、`1080/bg_select_light.jpg`）。这两层要不要一起进表，等他一句话。仍需实现 + 真机看效果；本轮仍挂空串。",
+        "text": "滚木",
+        "text_en": "ROLLING LOG"
+      },
+      "version_from": "0.0.0",
+      "notes": "candidate_ids：`skill_reunion`（id 5）／`skill_hikari_tairitsu_debut`（id 92）／六条 `visual_*`——都不等于「改变场景」，只是最接近的几把，列在这里是为了他一句话就能点。立绘：_mp 脚底 766、_big 脚底 1751／高 1697（full 档），真机等效放大 1.61 倍（闸门内）。单独停这一号：`disabled_ids` 填 103。"
+    },
+    {
+      "id": 104,
+      "name": "claude",
+      "display_names": [
+        "克劳德小姐"
+      ],
+      "display_name_en": "Claude",
+      "art": {
+        "mp": "evidence\\round27\\char104\\104_mp.png",
+        "icon": "evidence\\round27\\char104\\104_icon.png",
+        "big": "evidence\\round27\\char104\\104_big.png"
+      },
+      "art_style": "full",
+      "stats": {
+        "base": [
+          55,
+          35,
+          35
+        ],
+        "max": [
+          78,
+          61,
+          61
+        ]
+      },
+      "char_type": 0,
+      "base_character": true,
+      "skill": {
+        "id": "gauge_tempest",
+        "unlock_level": 0,
+        "description": "档案原文「如果当前language是不英文，将无法选择该角色（锁住），风暴收集条（见角色【tempistissmo 对立】（风暴对立），并且回忆率条会随着游玩降低上限（见角色【fatal 光】，宿命光），将二者的机制融合起来」。两半都按原文落：① 语言锁 `require_language: \"en\"` ⇒ 引擎此刻不是 en 时这颗 id 不进「当前可玩搭档」名单、并且把引擎名单里已有的那一颗摘掉 ⇒ 引擎自己在选人页给它上锁、点不动（锁的画法本来就是引擎的，我们不画、不改一个字节，#132）。② 血条融合 = 我们自制的技能：风暴对立（id 35 `gauge_tempest`）那套「随游玩流血 + 掉键扣得更快 + 接住逐渐止血」，融上宿命光（id 55 `skill_fatalis`）那套「上限不变、下限逐渐抬高」。按他 2026-10-27 的口径：**不调用那两位的函数，只解析其实现机制、在我们的 CustomAbility 里重写**（取证与逐字段对账见 evidence/round26/Claude机制调研.md）。落点是 `abilities: [\"custom_gauge\"]`：选中 104 时接管血条，换成别的角色交回引擎。（#137 补 `skill.text`：这一格的行为是我们自己实现的，引擎那 99 把键里没有对应串 ⇒ 文案由 `PartnerGate` 的描述界面钩子在引擎写完之后覆盖，句子只说已经真落地的效果。）**r46 改道（他 2026-12-05 点头）**：`skill.id` 由空串改成 `gauge_tempest` —— 补挂官方能力对象（`CustomPartners::AttachEngineAbilities`，`0x909580` 那条比较命中 `0x52db48` 的 `gauge_tempest` ⇒ `0xfc9f58` 造 `CharacterAbilityTempestGauge`），卡面「技能」那一格不再是「-」，引擎自己也认这一局的血条是风暴条（它的 `+0x58` = `0x182db78` 就是 `mov w0,#6; ret`）。我们自己的钩子只补官方**没有**的那两笔：① 每帧把官方宿命光曲线 `bar+0x40 = 70p²+70p`（`0x1453b4c..0x1453b74`，`p = 命中数/总音符数`）写进去 —— 官方那条臂只在 kind 9 上跑，风暴条（kind 6）没有；② 掉键**不**额外加速（r45 那笔自造的 `+0x90` 撤回）。r45 那三处自造写入（`+0x24` 池子地板、`+0x44` 涓流预算、`+0x30` 回注）全部删除：它们就是「掉到 12 就不掉」「回血极快」「下限不上升」三条症状的来源。",
+        "text": "困难 - 风暴收集条，回忆率下限随游玩逐渐抬高",
+        "text_en": "HARD - Tempest Gauge, the minimum Recollection Rate rises as the song goes on"
+      },
+      "version_from": "0.0.0",
+      "notes": "立绘：_mp 脚底 766、_big 脚底 1751／高 1697（full 档），真机等效放大 1.49 倍（闸门内）。两颗单 id 配置（`partners.gate.target_id` / `ability.partner_id`）现在只是回落路径：名册标了 custom_gauge ⇒ 血条归 104，不再归配置里那颗 98。语言锁机上可关：配置 `allow_language_lock=false` 重启进程即生效；单独停这一号：`disabled_ids` 填 104。",
+      "abilities": [
+        "custom_gauge"
+      ],
+      "require_language": "en"
+    },
+    {
+      "id": 105,
+      "name": "gemini",
+      "display_names": [
+        "极其极其极其猫"
+      ],
+      "display_name_en": "Gemini",
+      "art": {
+        "mp": "evidence\\round27\\char105\\105_mp.png",
+        "icon": "evidence\\round27\\char105\\105_icon.png",
+        "big": "evidence\\round27\\char105\\105_big.png"
+      },
+      "art_style": "full",
+      "stats": {
+        "base": [
+          54,
+          71,
+          51.5
+        ],
+        "max": [
+          125,
+          160,
+          120
+        ]
+      },
+      "char_type": 0,
+      "base_character": true,
+      "skill": {
+        "id": "skill_saya_konzetsu",
+        "unlock_level": 0,
+        "description": "档案原文「困难：忍哑命运和角色【神xiaomi】完全一致」。全库文案里能对上的只有 id 97 `saya_konzetsu`：技能名 `skill_saya_konzetsu`，中文文案「困难 - 哑忍命运」（EN「HARD - Endure Fate」）⇒ 档案写的「忍哑命运」是同一把键的字序写反，唯一命中、不是猜。填这把键，行为全部由引擎实现（我们一格代码都不加）；「完全一致」按字面办：三围照抄 id 97 的原值 54/71/51.5 → 125/160/120。",
+        "text": "困难 - 哑忍命运",
+        "text_en": "HARD - Endure Fate"
+      },
+      "version_from": "0.0.0",
+      "notes": "立绘：_mp 脚底 766、_big 脚底 1751／高 1696（full 档），真机等效放大 1.59 倍（闸门内）。id 97 的 `char_type` 官方是 2，这一版仍填 0：`char_type` 的语义未证实（evidence/round23/新增角色落地手册.md 写明分布量到了、含义没量到），而 0 是唯一真机验收过的取值 ⇒ 不为一个含义不明的格子换形状。单独停这一号：`disabled_ids` 填 105。"
+    },
+    {
+      "id": 106,
+      "name": "grok",
+      "display_names": [
+        "Grok"
+      ],
+      "display_name_en": "Grok",
+      "art": {
+        "mp": "evidence\\round27\\char106_hd\\106_mp.png",
+        "icon": "evidence\\round27\\char106_hd\\106_icon.png",
+        "big": "evidence\\round27\\char106_hd\\106_big.png"
+      },
+      "art_style": "full",
+      "stats": {
+        "base": [
+          55,
+          35,
+          35
+        ],
+        "max": [
+          78,
+          61,
+          61
+        ]
+      },
+      "char_type": 0,
+      "base_character": true,
+      "skill": {
+        "id": "frags_kou",
+        "unlock_level": 0,
+        "description": "档案原文「每次游玩奖励10000残片」。引擎侧没有「每局固定发 N 残片」这把键：固定值那几把的数字是**写在键名里的**（`frag_plus_5`、`frag_plus_10_pack_stellights`、`frag_plus_15_pst`），没有 10000 这一把；按结算成绩给的是 `frags_kou`/`frags_nami`/`frags_yume` 那一族（百分比，不是固定值）；`skill_frag_doubled_after_earning_X` 是「用别的搭档攒够 X 之后下一次游玩翻倍」，带条件、也不是固定 10000；`frags_preferred_song`（id 99）是「本命曲加值」。2026-10-28 他把口径说死了：**不看成绩，每局打完固定给 10000**（档案原文的数额按 10000 算）。这条口径排除了「找一把近似的官方键」，只剩结算侧自研；而结算侧那一本账（#69）现在的静态结论是「那个数是从一份响应体里解析出来的，`frag` 键在 `0x954260`，我们模块 20 颗钩子里没有一颗碰结算」。⇒ **r42 起这一格填 `frags_kou`**：2026-12-05 他点名要「完成 106」，而结算侧那本账这一轮仍然没闭合；在「什么都不发生」与「按成绩给残片加成」之间，后者至少让卡面那句「残片奖励」是真的。**这不是「每局固定 10000」**——要那个数额仍然得先闭合 #69。退路：把这一格改回空串重跑生成器即可（= r41 及之前的行为）。",
+        "text": "残片奖励",
+        "text_en": "FRAGMENT BONUS"
+      },
+      "version_from": "0.0.0",
+      "notes": "立绘：_mp 脚底 766、_big 脚底 1751／高 1696（full 档）。**25w 就地换高清源**：档案里那张源人物高只有 1188 px ⇒ 真机等效放大 2.38 倍、超 2.0 闸门（会发虚），已按 98 在 25t 用过的同一条路做 AI 高清重绘（同一个人、只提分辨率，`evidence/round27/char106_hd/106_source_hd.png`，源人物高 1188→1680 px）⇒ 真机等效 1.69 倍（闸门内）。⚠ 重绘那一张把左上角的斧头画得比原图大一点，自动头框因此认到斧子上去了（菱形填充掉到 .944、取景取在斧头）⇒ 这一张出图加了 `--head 150,292,512` 人工把框收到脸上（填充 1.000、细节重心 .493、包围盒铺边 4/4）。退路已关闭：2026-10-28 他定案「斧子大一点没关系」⇒ 高清这张就是发货态；标清那套三张仍留在 `evidence/round27/char106/` 只作事故退路（改回三个 `art` 键重跑生成器即可，代价是详情立绘发虚）。单独停这一号：`disabled_ids` 填 106。"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# 证据存档要按字节钉死。本机 core.autocrlf=true，checkout 时会把 LF 换成 CRLF，
+# 于是 manifest.json 里记的 sha256 与检出的文件对不上 —— 而这些文件存在的意义就是可核。
+# -text = 不做出行转换，进去什么字节出来就什么字节。
+evidence/** -text
+# 归档/ 里放的是"回退前留档"的源码快照，同理要能按 SHA256SUMS.txt 复核，
+# 一旦 checkout 时被换成 CRLF，那份快照就不再等于当初那份文件了。
+归档/** -text

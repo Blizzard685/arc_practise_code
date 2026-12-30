@@ -1,0 +1,21 @@
+[submodule "vendor/ArcHelperModule/third_party/libcxx"]
+	path = vendor/ArcHelperModule/third_party/libcxx
+	url = https://github.com/topjohnwu/libcxx.git
+[submodule "vendor/ArcHelperModule/third_party/json"]
+	path = vendor/ArcHelperModule/third_party/json
+	url = https://github.com/nlohmann/json.git
+[submodule "vendor/ArcHelperModule/third_party/lsplt"]
+	path = vendor/ArcHelperModule/third_party/lsplt
+	url = https://github.com/LSPosed/LSPlt.git
+[submodule "vendor/ArcHelperModule/third_party/magic_enum"]
+	path = vendor/ArcHelperModule/third_party/magic_enum
+	url = https://github.com/Neargye/magic_enum.git
+[submodule "vendor/ArcHelperModule/third_party/shadowhook"]
+	path = vendor/ArcHelperModule/third_party/shadowhook
+	url = https://github.com/bytedance/android-inline-hook.git
+[submodule "vendor/ArcHelperModule/third_party/rapidyaml"]
+	path = vendor/ArcHelperModule/third_party/rapidyaml
+	url = https://github.com/biojppm/rapidyaml.git
+[submodule "vendor/ArcHelperModule/third_party/stb"]
+	path = vendor/ArcHelperModule/third_party/stb
+	url = https://github.com/nothings/stb.git

@@ -1,0 +1,82 @@
+# 新项目从零开始，按需补充
+# 目前仓库里只有知识/需求文档，下面这些是给"以后写代码"预备的常规忽略项。
+
+# Python
+__pycache__/
+*.pyc
+
+# Unity（如果以后走 Unity 线）
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Mm]emoryCaptures/
+# 注意：这里原本还有一条 [Ll]ogs/，它把 evidence/**/logs 下的 15 份真机日志
+# 悄悄挡在 git 外面（三轮取证都没进仓），所以删掉；构建产物另有规则。
+UserSettings/
+*.csproj
+*.sln
+
+# 编辑器
+.vs/
+.vscode/
+.idea/
+*.user
+*.userprefs
+
+# 本机私有：签名密钥、抓包、官方素材一律不入库
+.research/
+keystore/
+*.keystore
+*.jks
+
+# 原生模块以子模块引用我们自己的私有仓（ArcHelperModule，MIT 底座 + 我们的提交）。
+# vendor/rea 只是参考资料，不入库。
+vendor/rea/
+
+# 本机构建产物 / 工作目录
+build/
+*.apk
+*.idsig
+arc-work/
+
+# 成品交付文件夹：v1、v2 … 每个都是 3.4 GB 级的成品包 + 说明书，靠它本身分发，
+# 不进仓（apk 已被上面的 *.apk 挡住，这里连说明书和校验清单一并挡住，
+# 免得 git add -A 把几 GB 的交付物塞进历史）。模板在 tools/delivery/。
+成品/
+
+# 反汇编工作缓存（B 线）：体积巨大且可随时重新生成，不入库。
+#   text.disasm.txt        全 .text 反汇编缓存（约 400 MB，objdump 生成）
+#   *.linestarts.pkl       行号索引（约 25 MB）
+#   libs/                  从宿主 APK 抽出来的 .so（官方素材，不入库）
+# 需要时按《交接文档》§6.5 ⑦ 的命令重新生成。
+tools/re-notes/text.disasm.txt
+tools/re-notes/*.pkl
+tools/re-notes/libs/
+tools/re-notes/*.png
+tools/re-notes/index*.json
+tools/re-notes/timer_writers.txt
+tools/re-notes/commit-msg-*.txt
+
+# 参考视频（需求方给的本机素材，体积大且不进产物）
+*.mp4
+
+# 截图证据里的大图（保留文本证据；图太多会撑爆仓库）
+evidence/*.png
+
+# 取证时拉下来的真机个人配置（含本机序列号与个人偏好，不入库；日志与截图照常入库）
+evidence/**/config.json
+
+# 本机工作目录（构建产物 / 临时脚本 / 拉下来的日志与截图；体积大且可重新生成）
+.tmp/
+off_init.txt
+
+# 判手调研下载的外部谱面与官方数据（第三方 .aff / 官方 packlist+songlist）
+# 按纪律：官方谱面数据与第三方谱面都不入库，只留我们自己写的分析文本
+evidence/research-hand-judgement/_aff/
+evidence/research-hand-judgement/official/
+
+# verify_profile.py 逐字节核对用的各版本原生二进制（从 APK 抽出来放 vendor/<版本>/，
+# 28 MB 一份且属于官方素材 ⇒ 不入库；取证脚本见 evidence/round25/闸门补丁.md）。
+vendor/*/libcocos2dcpp.so
