@@ -81,5 +81,6 @@ evidence/research-hand-judgement/official/
 # 28 MB 一份且属于官方素材 ⇒ 不入库；取证脚本见 evidence/round25/闸门补丁.md）。
 vendor/*/libcocos2dcpp.so
 
-# 签名口令（本仓公开，口令绝不入库）：本地新建此文件写入 $ARC_KEYPASS
+# 签名口令（本仓库要对外公开，口令绝不入库）
+tools/keystore.local.ps1
 tools/keystore.local.ps1

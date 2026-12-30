@@ -459,10 +459,34 @@ subprocess.run([str(pending_deletions_exe), str(pending_root)], check=True, cwd=
 print("validated batch pending-delete token guard, dedup, 512 whole-batch rejection, "
       "row count, and startup apply")
 
-valid = sorted((WORKSPACE / "ArcCreate" / "arcpkg-samples").glob("*.arcpkg"))
-valid += sorted((WORKSPACE / "ArcCreate" / "raw-zip-samples").glob("*.zip"))
+# Package fixtures for the importer suite. Search roots, tried in order:
+#   1. a sibling "ArcCreate" checkout (the developer's own layout), and
+#   2. "arcpkg-fixtures/" in or beside this repo, so a fresh clone needs no external
+#      checkout -- drop any 7 .arcpkg / raw-chart .zip files in there. The package format
+#      is a plain zip, so any third-party fanmade pack works as a fixture.
+# A missing set stops the run LOUDLY instead of reporting a green sweep with fewer lines
+# than the documented count, so a skip can never be misread as a pass.
+fixture_roots = [
+    WORKSPACE / "ArcCreate",
+    ROOT / "arcpkg-fixtures",
+    ROOT.parent / "arcpkg-fixtures",
+]
+valid: list[pathlib.Path] = []
+for fixture_root in fixture_roots:
+    valid += sorted((fixture_root / "arcpkg-samples").glob("*.arcpkg"))
+    valid += sorted((fixture_root / "raw-zip-samples").glob("*.zip"))
+    if fixture_root.name == "arcpkg-fixtures":
+        valid += sorted(fixture_root.glob("*.arcpkg"))
+        valid += sorted(fixture_root.glob("*.zip"))
+    valid = sorted(set(valid))
+    if len(valid) >= 7:
+        break
 if len(valid) < 7:
-    raise SystemExit(f"expected at least 7 package fixtures, found {len(valid)}")
+    raise SystemExit(
+        f"SKIP: importer suite needs at least 7 package fixtures, found {len(valid)}. "
+        f"Put any 7 .arcpkg / raw-chart .zip files into {ROOT / 'arcpkg-fixtures'} and "
+        f"re-run (searched: {', '.join(str(r) for r in fixture_roots)})."
+    )
 
 # The Strawberry MinGW CRT exposes narrow argv; stage fixtures under ASCII names
 # so the native host test remains deterministic on Windows.

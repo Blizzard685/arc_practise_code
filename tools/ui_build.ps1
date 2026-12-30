@@ -12,12 +12,15 @@ $ErrorActionPreference = 'Stop'
 #     $ARC_KEYPASS = '<passphrase>'
 if (Test-Path "$PSScriptRoot\keystore.local.ps1") { . "$PSScriptRoot\keystore.local.ps1" }
 if (-not $ARC_KEYPASS) { throw "missing tools/keystore.local.ps1 - set `$ARC_KEYPASS there" }
+. (Join-Path $PSScriptRoot 'toolchain.ps1')
+$ARC_TC = Resolve-ArcToolchain
 
-$JAVA   = 'D:\jdk17-temurin\jdk-17.0.20.1+1\bin\java.exe'
-$JAVAC  = 'D:\jdk17-temurin\jdk-17.0.20.1+1\bin\javac.exe'
-$BT     = 'D:\android-sdk\build-tools\35.0.0'
-$ANDROID_JAR = 'D:\android-sdk\platforms\android-35\android.jar'
-$SRC    = 'D:\vscode-Programs\ARC\ui\java'
+$JAVA   = $ARC_TC.Java
+$JAVAC  = $ARC_TC.Javac
+$BT     = $ARC_TC.BuildTools
+$ANDROID_JAR = $ARC_TC.AndroidJar
+$Repo    = Split-Path -Parent $PSScriptRoot
+$SRC    = Join-Path $Repo 'ui\java'
 $WORK   = 'D:\arc-work\ui'
 $CLASSES = Join-Path $WORK 'classes'
 $DEXDIR  = Join-Path $WORK 'dex'
@@ -35,12 +38,12 @@ if ($Base -ne '') {
     Write-Warning "host APK missing ($HOSTAPK) -> repacking over previous output $PREV_OUT"
     $HOSTAPK = $PREV_OUT
 }
-$SO     = 'D:\vscode-Programs\ARC\vendor\ArcHelperModule\build\libs\arm64-v8a'
+$SO     = Join-Path $Repo 'vendor\ArcHelperModule\build\libs\arm64-v8a'
 # 补丁字体（gen_custom_partners.py 产出）：目录里有同名 .otf 就替换进包，没有就不动。
 $FONTDIR = Join-Path $WORK 'font_override\assets\Fonts'
-$KEYSTORE = if (Test-Path 'D:\arc-work\keys\practice.keystore') { 'D:\arc-work\keys\practice.keystore' } else { 'E:\arc-work\d1\practice.keystore' }
+$KEYSTORE = $ARC_TC.Keystore
 
-# d8 闇€瑕?Java 11+锛岃€屾湰鏈哄叏灞€ JAVA_HOME 鎸囧悜 JDK 8锛堥渶姹傛柟鍏朵粬椤圭洰鍦ㄧ敤锛夈€?# 鍙湪**鏈剼鏈繘绋嬪唴**瑕嗙洊锛屼笉鍔ㄥ叏灞€鐜鍙橀噺锛堝洖褰掗」 R1-3锛夈€?$env:JAVA_HOME = 'D:\jdk17-temurin\jdk-17.0.20.1+1'
+# d8 闇€瑕?Java 11+锛岃€屾湰鏈哄叏灞€ JAVA_HOME 鎸囧悜 JDK 8锛堥渶姹傛柟鍏朵粬椤圭洰鍦ㄧ敤锛夈€?# 鍙湪**鏈剼鏈繘绋嬪唴**瑕嗙洊锛屼笉鍔ㄥ叏灞€鐜鍙橀噺锛堝洖褰掗」 R1-3锛夈€?$env:JAVA_HOME = $ARC_TC.Jdk
 
 function Step($m) { Write-Host "`n=== $m ===" -ForegroundColor Cyan }
 

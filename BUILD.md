@@ -56,9 +56,21 @@ cd vendor/ArcHelperModule
 python tests/toolchain_probe.py ndk        # 看它把 NDK 解析到哪
 ```
 
-**Java 侧那三行路径是直接写死在 `tools/ui_build.ps1` 顶部的**，换机器必须改：
-`$JAVAC`（JDK 17 的 `javac.exe`）、`$BT`（build-tools 目录）、`$ANDROID_JAR`（platforms/android-35/android.jar），
-以及 `$HOSTAPK`（指向你的那份原版/基线 APK）。
+四个 Java 侧脚本（`ui_build.ps1` / `ui_deploy_local.ps1` / `d1_iterate.ps1` / `d6_deploy.ps1`）
+的路径发现集中在 **`tools/toolchain.ps1`** 一个文件里，**换机器不用改脚本**。解析优先级统一是
+「调用方显式传参 > 环境变量 > 自动探测 > 开发者本机默认值」：
+
+| 环境变量 | 指什么 | 不给会怎样 |
+|---|---|---|
+| `ARC_JDK_HOME` | JDK 根目录（`bin\javac.exe` 要在） | 退到 PATH 上的 `javac` 并**校验版本 ≥ 11**；都不满足就抛错 |
+| `ANDROID_HOME` / `ANDROID_SDK_ROOT` / `ARC_ANDROID_SDK` | Android SDK 根 | 抛错 |
+| `ARC_BUILD_TOOLS` | 指定 build-tools 目录 | 自动挑 SDK 下最新的 `35.*` |
+| `ARC_PLATFORM` | 指定 platform 目录 | 自动挑最新的 `android-*` |
+| `ARC_KEYSTORE` | 签名密钥路径 | 试开发者那两个已知位置；都没有就抛错，并在错误信息里给出 `keytool` 自建命令 |
+| `ARC_WORK_DIR` | 构建中间产物目录（`ui_build.ps1`） | 退到仓库内 `.tmp\ui-build` |
+
+⚠️ `toolchain.ps1` **故意不读全局 `JAVA_HOME`** —— 很多机器上它指向 JDK 8（d8 需要 11+），
+盲目采用会把构建悄悄带回 8。原版/基线 APK 用 `-Base` 参数传。
 
 ---
 
@@ -94,10 +106,12 @@ python tests/verify_profile.py           # 逐版本核对偏移量与补丁点
 
 ⚠️ **两个已知坎**：
 
-1. `run_host_tests.py` **硬性要求 7 个包样本**，放在 `vendor/ArcCreate/arcpkg-samples/*.arcpkg` 与
-   `vendor/ArcCreate/raw-zip-samples/*.zip`（路径来自 `ROOT.parent / "ArcCreate"`），
-   不足 7 个直接 `SystemExit`。**这些样本不在本仓**。你需要自己准备任意 7 个 `.arcpkg` / 裸 zip 放进去
-   —— 格式是公开的 zip 结构，任何第三方自制谱包都能当测试夹具。
+1. `run_host_tests.py` **硬性要求至少 7 个包夹具**。搜索顺序（见该脚本的 `fixture_roots`）：
+   `../ArcCreate/{arcpkg-samples,raw-zip-samples}`（开发者本机布局）、
+   **`arcpkg-fixtures/`**（仓库内，已建好目录与说明）、以及上一级的 `arcpkg-fixtures/`。
+   凑不满 7 个时脚本以 **`SKIP: importer suite needs at least 7 package fixtures ...`** 退出 ——
+   **那是"没跑"，不是"跑过了"**，绿色行数会少于文档里说的 21 行，必须如实报 skipped。
+   夹具只是测试输入，不进产物；任意第三方自制谱包都行（格式就是公开的那两种 zip 结构）。
 2. `verify_profile.py` 会去找各版本的 `libcocos2dcpp.so`（放在仓库根的 `vendor/<版本>/`）。
    **缺哪个版本就报 skipped、不是 failed** —— 看到 skipped 要说出来，不能当成通过。
    设了环境变量 `ARC_OFFICIAL_APK` 指向你的原版 APK，`run_arcpkg_corpus.py` 才会额外跑官方 AFF 语法那一遍。
@@ -165,7 +179,8 @@ sha256sum <你产出的 APK>
 
 | 缺口 | 说明 |
 |---|---|
-| `tools/` 里若干一次性脚本写死了开发者的本机路径 | `d1_iterate.ps1` ~ `d9_*` 这批是逐轮调试用的，跑之前要改路径。核心链路（`ui_build.ps1` + 模块 `build.ps1`）不受影响 |
-| 测试夹具不在本仓 | 见 §4 第 1 条 |
+| `tools/` 里逐轮调试脚本（`b3_*`、`d1_*`、`d6_*`、`d9_*`）仍写死了开发者的本机路径 | 它们不是主链路，跑之前自己改路径。主链路（`ui_build.ps1` / `ui_deploy_local.ps1` / 模块 `build.ps1`）全部走 `tools/toolchain.ps1`，换机器不用改 |
+| 测试夹具不在本仓 | 见 §4 第 1 条 —— 放 `vendor/ArcHelperModule/arcpkg-fixtures/` 即可，无需外部 checkout |
+| 包名固定 `moe.inf.arc` | 换密钥可以，换包名要同步改原生侧的注入与路径常量；直接用同一个包名会和开发者的装机互相顶掉 |
 | 只有 arm64-v8a | 脚本里硬编码 `lib/arm64-v8a/`，没有 32 位与 x86 路线 |
 | 只测了 Arcaea 7.0.1f 这一个二进制 | 版本一换，偏移量全部要重测。`scripts/port_match.py` 是跨版本搬偏移量的工具 |

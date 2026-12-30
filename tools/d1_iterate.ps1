@@ -10,11 +10,13 @@ $ErrorActionPreference = 'Stop'
 #     $ARC_KEYPASS = '<passphrase>'
 if (Test-Path "$PSScriptRoot\keystore.local.ps1") { . "$PSScriptRoot\keystore.local.ps1" }
 if (-not $ARC_KEYPASS) { throw "missing tools/keystore.local.ps1 - set `$ARC_KEYPASS there" }
+. (Join-Path $PSScriptRoot 'toolchain.ps1')
+$ARC_TC = Resolve-ArcToolchain
 
 $ADB    = 'D:\android-sdk\platform-tools\adb.exe'
 $SERIAL = '127.0.0.1:16384'
-$JAVA   = 'D:\jdk17-temurin\jdk-17.0.20.1+1\bin\java.exe'
-$BT     = 'D:\android-sdk\build-tools\35.0.0'
+$JAVA   = $ARC_TC.Java
+$BT     = $ARC_TC.BuildTools
 $REPO   = 'D:\vscode-Programs\ARC\vendor\ArcHelperModule'
 $WORK   = 'E:\arc-work\d1'
 $BUILD  = "$REPO\build\libs\arm64-v8a"
@@ -60,7 +62,7 @@ try {
 # ---------- 3. 签名 ----------
 Step 'apksigner'
 & $JAVA -jar "$BT\lib\apksigner.jar" sign `
-    --ks "$WORK\practice.keystore" --ks-pass "pass:$ARC_KEYPASS" --key-pass "pass:$ARC_KEYPASS" `
+    --ks $ARC_TC.Keystore --ks-pass "pass:$ARC_KEYPASS" --key-pass "pass:$ARC_KEYPASS" `
     --ks-key-alias arcpractice `
     --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true `
     --out $out $mid 2>&1 | Select-Object -Last 3

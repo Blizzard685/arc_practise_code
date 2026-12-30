@@ -33,20 +33,22 @@ $ErrorActionPreference = 'Stop'
 #     $ARC_KEYPASS = '<passphrase>'
 if (Test-Path "$PSScriptRoot\keystore.local.ps1") { . "$PSScriptRoot\keystore.local.ps1" }
 if (-not $ARC_KEYPASS) { throw "missing tools/keystore.local.ps1 - set `$ARC_KEYPASS there" }
+. (Join-Path $PSScriptRoot 'toolchain.ps1')
+$ARC_TC = Resolve-ArcToolchain
 
-$JAVA   = 'D:\jdk17-temurin\jdk-17.0.20.1+1\bin\java.exe'
-$JAVAC  = 'D:\jdk17-temurin\jdk-17.0.20.1+1\bin\javac.exe'
-$BT     = 'D:\android-sdk\build-tools\35.0.0'
-$ANDROID_JAR = 'D:\android-sdk\platforms\android-35\android.jar'
+$JAVA   = $ARC_TC.Java
+$JAVAC  = $ARC_TC.Javac
+$BT     = $ARC_TC.BuildTools
+$ANDROID_JAR = $ARC_TC.AndroidJar
 $Repo   = Split-Path -Parent $PSScriptRoot
 $SRC    = Join-Path $Repo 'ui\java'
 $WORK   = Join-Path $Repo '.tmp\ui-build'
 $CLASSES = Join-Path $WORK 'classes'
 $DEXDIR  = Join-Path $WORK 'dex'
 $SO     = Join-Path $Repo 'vendor\ArcHelperModule\build\libs\arm64-v8a'
-$KEYSTORE = if (Test-Path 'D:\arc-work\keys\practice.keystore') { 'D:\arc-work\keys\practice.keystore' } else { 'E:\arc-work\d1\practice.keystore' }
+$KEYSTORE = $ARC_TC.Keystore
 
-$env:JAVA_HOME = 'D:\jdk17-temurin\jdk-17.0.20.1+1'
+$env:JAVA_HOME = $ARC_TC.Jdk
 
 function Step($m) { Write-Host "`n=== $m ===" -ForegroundColor Cyan }
 
