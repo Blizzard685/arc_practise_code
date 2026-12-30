@@ -13,8 +13,15 @@
 | **`code`（本仓）** | PUBLIC | 全部可构建的源码：`ui/java/`、`vendor/ArcHelperModule/`、`tools/`、`configs/`、`patches/` |
 | **[`text`](https://github.com/Blizzard685/text)** | PRIVATE | 全部文档：工程纪律、口径、逐轮交接说明书、调研与真机取证、归档 |
 
-> ⚠️ `text` 是私有仓。**协作时请先说明你需要哪几篇文档**，由维护者授权或摘取；
-> 本仓的 `BUILD.md` 已经独立写完，**照着它就能构建，不需要读 `text`**。
+## 想改进这个项目？来这里
+
+| 你要做的事 | 去哪 |
+|---|---|
+| **提 issue / 报缺陷 / 提 PR / 改游戏行为** | **本仓（`Blizzard685/code`）** —— 这里是唯一的协作入口 |
+| 想完整构建 | 本仓 [`BUILD.md`](BUILD.md)，自洽，不需要读任何私有文档 |
+| 想看设计与取证文档 | [`Blizzard685/text`](https://github.com/Blizzard685/text) 是维护者**私有且独立维护**的本地开发仓，**不对外开放、不接受 PR 或 issue**。需要哪几篇请在 issue 里说明，由维护者授权或摘取 |
+
+⇒ **一切针对游戏的修改、补丁、偏移量调整，都以本仓的 PR 形式提**；不要在 `text` 里提。
 
 ## 目录
 
